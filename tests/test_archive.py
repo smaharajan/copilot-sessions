@@ -121,6 +121,11 @@ class ArchiveTest(_ArchiveBase):
         self.assertEqual(archive.cutoff("3m", date(2024, 5, 31)), "2024-02-29")
         self.assertEqual(archive.cutoff("1y", date(2024, 2, 29)), "2023-02-28")
         self.assertEqual(archive.cutoff("7d", date(2024, 3, 1)), "2024-02-23")
+        # A custom cutoff can be a date, archiving what was last active before it.
+        self.assertEqual(archive.cutoff("2024-01-31", date(2024, 3, 1)), "2024-01-31")
+        for bad in ("2024-02-30", "2024-03-02", "0d", "45"):
+            with self.assertRaises(ValueError):
+                archive.cutoff(bad, date(2024, 3, 1))
 
     def test_zip_copies_archived_transcripts_including_log_only_and_masks_them(self):
         token = "ghp_" + "A" * 36  # gitleaks:allow
@@ -231,6 +236,19 @@ class ArchiveScreenTest(_ArchiveBase):
         self.assertEqual(_pick(screen, "Archive", rows, subtitle="1 in view"), 1)
         self.assertIn(" Nothing archived yet ", screen.frames[1].values())
         self.assertIn("1 in view", " ".join(screen.frames[0].values()))
+
+    def test_home_archive_takes_a_custom_window(self):
+        self._add("sess-old", "Old idle work", 400)
+        home = Screen([*map(ord, "archive"), curses.KEY_ENTER])
+        # Row 6 is Custom window, after Browse and the four presets.
+        menu = Screen([ord("6"), curses.KEY_ENTER])
+        # A typo is explained and asked again; then 45 days.
+        window = Screen([*map(ord, "45x"), curses.KEY_ENTER, *map(ord, "45d"), curses.KEY_ENTER])
+        ask = Screen([curses.KEY_ENTER])
+        self._drive(cli.cmd_home, home, menu, window, ask, Screen([ord("q")]))
+        self.assertTrue(any("expects" in text for text in window.frame.values()))
+        self.assertTrue(any("1 session" in text for text in ask.frames[0].values()))
+        self.assertEqual(list(ui.archived_map()), ["sess-old"])
 
     def test_home_archive_previews_then_archives_older_sessions(self):
         self._add("sess-old", "Old idle work", 400)

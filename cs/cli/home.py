@@ -194,6 +194,39 @@ def _home_items(period: int = 30,
     ]
 
 
+def _ask_window(screen) -> str | None:
+    """Ask for a custom archive cutoff until it parses; None on Esc."""
+    import curses
+
+    theme = ui.tui_theme(curses)
+    try:
+        curses.curs_set(0)
+        screen.bkgd(" ", theme["background"])
+    except curses.error:
+        pass
+    error = ""
+    while True:
+        screen.erase()
+        height, width = screen.getmaxyx()
+        _addstr(screen, 0, 0, "◆  Archive · custom window", width, theme["title"])
+        lines = ("Archive what was last active before a cutoff. Type:",
+                 "  45d    days        2m / 18m    months",
+                 "  2y     years       2026-03-31  a date",
+                 "Skips running and pinned sessions; you confirm first.")
+        for y, text in enumerate(lines, 2):
+            _addstr(screen, y, 2, ui.trunc(text, width - 3), width - 3,
+                    theme["summary"] if y in (3, 4) else theme["label"])
+        if error:
+            _addstr(screen, 7, 2, ui.trunc(f"✗ {error}", width - 3), width - 3, theme["danger"])
+        entered = _prompt(screen, theme, height - 1, width, " older than: ", "")
+        if entered is None:
+            return None
+        try:
+            return archive.cutoff(entered.strip().lower())
+        except ValueError as exc:
+            error = f"{entered.strip() or 'nothing'}: {exc}"
+
+
 def cmd_archive_menu() -> bool:
     """Browse, archive by age, restore, or back up archived sessions."""
     import curses
@@ -204,6 +237,7 @@ def cmd_archive_menu() -> bool:
 
     hint = " ↑↓ or 1-9 choose · ↵ select · Esc back "
     icon = ui.menu_icon
+    note = ""
     try:
         while True:
             rows = _visible(_all_rows(), True)
@@ -221,6 +255,9 @@ def cmd_archive_menu() -> bool:
                          "pinned · you confirm first" if found
                          else f"No sessions {_cutoff_label(before)}", bool(found))
                         for label, before, found in older]
+            options.append((f"{icon('days')}  Custom window…", "type it",
+                            "Any age like 45d, 2m, 18m or 2y, or a date like 2026-03-31",
+                            True))
             if stored:
                 options += [(f"{icon('recent')}  Restore all archived", _sessions(len(stored)),
                              "Puts every archived session back in Recent", True),
@@ -230,15 +267,23 @@ def cmd_archive_menu() -> bool:
             live = len(rows) - len(_archived(rows))
             subtitle = (f"{_sessions(live)} in view · {len(stored):,} archived · "
                         "Copilot's store is never changed")
+            subtitle, note = note or subtitle, ""
             choice = _curses_wrapper(_pick, "Archive · hide finished sessions, delete nothing",
                                      options, hint, subtitle)
             if choice is None:
                 return True
             if choice == 0:
                 return bool(cmd_archived())
-            if choice <= len(older):
-                label, before, found = older[choice - 1]
+            if choice <= len(older) + 1:
+                if choice <= len(older):
+                    _label, before, found = older[choice - 1]
+                else:
+                    before = _curses_wrapper(_ask_window)
+                    if before is None:
+                        continue
+                    found = _older_than(before, rows)
                 if not found:
+                    note = f"Nothing to archive: no sessions {_cutoff_label(before)}"
                     continue
                 question = f"Archive {_sessions(len(found))} {_cutoff_label(before)}?"
                 while True:
@@ -264,7 +309,7 @@ def cmd_archive_menu() -> bool:
                           f"them back.{ui.RST}")
                     return False
                 continue
-            if choice == len(older) + 1:
+            if choice == len(older) + 2:
                 answer = _curses_wrapper(_pick, f"Restore {_sessions(len(stored))}?", [
                     (f"{icon('recent')}  Restore them", _sessions(len(stored)),
                      "They return to Recent at once", True),
@@ -1646,7 +1691,7 @@ def cmd_help() -> None:
                           {ui.DIM}Nothing is deleted: All, search, files, pins and reports
                           still show them, and new activity brings one back.{ui.RST}
     cs archive --older-than 6m [--yes]   Preview, then archive by age
-                          {ui.DIM}Skips running and pinned sessions. 30d, 3m, 6m or 1y.{ui.RST}
+                          {ui.DIM}Skips running and pinned. 45d, 6m, 2y or 2026-03-31.{ui.RST}
     cs archived [--zip F] List archived sessions · --zip saves a masked copy
     cs unarchive <ref...>|--all   Restore archived sessions
     cs search <words>     Full-text search, best match first

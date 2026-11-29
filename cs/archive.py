@@ -23,10 +23,21 @@ PRESETS = (("1y", "1 year"), ("6m", "6 months"), ("3m", "3 months"), ("30d", "30
 
 
 def cutoff(keep: str, today: date | None = None) -> str:
-    """First UTC date to keep, clamped at the end of shorter months."""
-    if not re.fullmatch(r"[1-9][0-9]{0,6}[dmy]", keep):
-        raise ValueError("--older-than expects a window like 30d, 3m, 6m, or 1y")
+    """First UTC date to keep, clamped at the end of shorter months.
+
+    `keep` is a window (30d, 3m, 1y) or that date itself (2026-03-31).
+    """
     today = today or datetime.now(timezone.utc).date()
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", keep):
+        try:
+            when = date.fromisoformat(keep)
+        except ValueError:
+            raise ValueError(f"{keep} is not a date") from None
+        if when > today:
+            raise ValueError(f"{keep} is in the future")
+        return when.isoformat()
+    if not re.fullmatch(r"[1-9][0-9]{0,6}[dmy]", keep):
+        raise ValueError("expects a window like 45d, 2m, 18m or 2y, or a date like 2026-03-31")
     amount, unit = int(keep[:-1]), keep[-1]
     try:
         if unit == "d":

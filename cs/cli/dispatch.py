@@ -631,7 +631,8 @@ def _dispatch(argv: list[str] | None = None) -> int:
         parser.add_argument("refs", nargs="*", metavar="REF",
                             help="sessions to archive (#N, id or id prefix)")
         parser.add_argument("--older-than", metavar="WINDOW",
-                            help="sessions last active before a window like 30d, 6m or 1y")
+                            help="sessions last active before a window like 45d, 6m or 2y, "
+                                 "or a date like 2026-03-31")
         parser.add_argument("--yes", action="store_true",
                             help="archive what --older-than previews")
         options = parser.parse_args(rest)

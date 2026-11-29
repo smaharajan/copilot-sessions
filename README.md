@@ -236,7 +236,8 @@ them — it never removes anything itself.
 an archived session leaves `cs recent`, the Home resume line and `cs next`,
 and stays in `cs all` (marked), search, files, pins and every report. Press
 `a` on a row (`u` undoes it), run `cs archive <ref>`, or
-`cs archive --older-than 6m` to preview by age and add `--yes` to apply.
+`cs archive --older-than 6m` (or any window like `45d`, or a date) to preview
+by age and add `--yes` to apply.
 `cs archived` lists them, `cs unarchive <ref>` or `--all` brings them back,
 and new activity restores a session on its own. **Find → Archive** does the
 same from the home screen; `cs archived --zip <file>` saves an optional

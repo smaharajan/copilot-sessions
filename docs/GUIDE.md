@@ -733,7 +733,8 @@ cs archived --zip ~/old.zip      # optional: save a masked copy as a ZIP
   archived it.
 - **`--older-than` is safe by default.** Without `--yes` it only previews.
   It skips running sessions, pinned sessions and sessions already archived.
-  Windows are whole days (`30d`), calendar months (`6m`) or years (`1y`),
+  Windows are whole days (`45d`), calendar months (`6m`, `18m`) or years
+  (`2y`), or a date (`2026-03-31`, archiving what was last active before it),
   measured against the UTC date of the last activity.
 - **In a listing**, `a` archives the highlighted row and `u` undoes it.
   `a` on an archived row (in All, or in `cs archived`) restores it.
@@ -744,7 +745,8 @@ cs archived --zip ~/old.zip      # optional: save a masked copy as a ZIP
   file or to write inside `COPILOT_HOME`.
 
 On the home screen, **Find → Archive** browses archived sessions, archives
-by age (with a count and a preview before anything changes), restores them
+by age — a preset, or **Custom window…** for any window or date — (with a
+count and a preview before anything changes), restores them
 all, or saves the ZIP to `~/cs-archive-YYYY-MM-DD-HHMMSS.zip`.
 
 ---
