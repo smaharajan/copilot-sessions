@@ -237,17 +237,43 @@ class ArchiveScreenTest(_ArchiveBase):
         self.assertIn(" Nothing archived yet ", screen.frames[1].values())
         self.assertIn("1 in view", " ".join(screen.frames[0].values()))
 
-    def test_home_archive_takes_a_custom_window(self):
+    def _old_with_files(self):
         self._add("sess-old", "Old idle work", 400)
+        folder = self.store.parent / "session-state" / "sess-old"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "events.jsonl").write_bytes(b"x" * 3000)
+
+    def test_home_archive_custom_lists_months_to_pick(self):
+        self._old_with_files()
         home = Screen([*map(ord, "archive"), curses.KEY_ENTER])
         # Row 6 is Custom window, after Browse and the four presets.
         menu = Screen([ord("6"), curses.KEY_ENTER])
-        # A typo is explained and asked again; then 45 days.
-        window = Screen([*map(ord, "45x"), curses.KEY_ENTER, *map(ord, "45d"), curses.KEY_ENTER])
+        # Row 0 picks an exact day; row 1 is the start of this month.
+        months = Screen([curses.KEY_DOWN, curses.KEY_ENTER])
         ask = Screen([curses.KEY_ENTER])
-        self._drive(cli.cmd_home, home, menu, window, ask, Screen([ord("q")]))
-        self.assertTrue(any("expects" in text for text in window.frame.values()))
-        self.assertTrue(any("1 session" in text for text in ask.frames[0].values()))
+        self._drive(cli.cmd_home, home, menu, months, ask, Screen([ord("q")]))
+        first = datetime.now(timezone.utc).date().replace(day=1)
+        shown = " ".join(months.frame.values())
+        self.assertIn(f"Before 1 {first:%b %Y}", shown)
+        self.assertIn("Exact day", shown)
+        self.assertIn("3.0 KB", shown)
+        self.assertIn("sess-old", ui.archived_map())
+
+    def test_home_archive_custom_steps_to_an_exact_day(self):
+        self._old_with_files()
+        home = Screen([*map(ord, "archive"), curses.KEY_ENTER])
+        menu = Screen([ord("6"), curses.KEY_ENTER])
+        months = Screen([curses.KEY_ENTER])
+        # Days cannot pass today; then two months back leaves only the old one.
+        day = Screen([*[curses.KEY_RIGHT] * 40, curses.KEY_DOWN, curses.KEY_DOWN,
+                      curses.KEY_ENTER])
+        ask = Screen([curses.KEY_ENTER])
+        self._drive(cli.cmd_home, home, menu, months, day, ask, Screen([ord("q")]))
+        today = datetime.now(timezone.utc).date()
+        self.assertIn(f"{today.day} {today:%b %Y}", " ".join(day.frames[40].values()))
+        shown = " ".join(day.frame.values())
+        self.assertIn("1 session", shown)
+        self.assertIn("3.0 KB", shown)
         self.assertEqual(list(ui.archived_map()), ["sess-old"])
 
     def test_home_archive_previews_then_archives_older_sessions(self):

@@ -745,10 +745,18 @@ cs archived --zip ~/old.zip      # optional: save a masked copy as a ZIP
   file or to write inside `COPILOT_HOME`.
 
 On the home screen, **Find → Archive** browses archived sessions, archives
-by age — a preset, or **Custom window…** for any window or date — (with a
-count, the turns, AI credits and repos/dirs it covers, and a preview
-before anything changes), restores them
-all, or saves the ZIP to `~/cs-archive-YYYY-MM-DD-HHMMSS.zip`.
+by age, restores them all, or saves the ZIP to
+`~/cs-archive-YYYY-MM-DD-HHMMSS.zip`. Every choice shows how many sessions
+it covers and the disk their `session-state` folders hold, and the
+highlighted one adds their turns, AI credits and repos/dirs. Next to the
+presets, **Custom window…** lists every month back to your oldest session
+with the same totals, or steps to an exact day (`←→` day, `↑↓` month,
+`PgUp`/`PgDn` year) with totals that update as you move. Nothing changes
+until you confirm.
+
+Archiving hides; it does not free disk. The sizes show where the space
+is, but the files stay in `~/.copilot` because `cs` never changes
+Copilot's data.
 
 ---
 

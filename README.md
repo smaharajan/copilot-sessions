@@ -240,8 +240,10 @@ and stays in `cs all` (marked), search, files, pins and every report. Press
 by age and add `--yes` to apply.
 `cs archived` lists them, `cs unarchive <ref>` or `--all` brings them back,
 and new activity restores a session on its own. **Find → Archive** does the
-same from the home screen; `cs archived --zip <file>` saves an optional
-masked backup.
+same from the home screen, where every choice shows its sessions, turns, AI
+credits and disk size, and **Custom window…** lets you pick any month or step
+to an exact day. Archiving hides and frees no disk.
+`cs archived --zip <file>` saves an optional masked backup.
 
 ### 🔬 Looking closer
 

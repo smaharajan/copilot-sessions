@@ -1161,6 +1161,16 @@ def fmt_aiu(nano: int | None) -> str:
     return f"{aiu:.2f}"
 
 
+def fmt_bytes(size: int) -> str:
+    """Bytes as a short decimal size: 512 B, 3.0 KB, 12.5 GB."""
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1000:
+            return f"{value:.0f} {unit}" if unit == "B" or value >= 100 else f"{value:.1f} {unit}"
+        value /= 1000
+    return f"{value:.1f} TB"
+
+
 def friendly_day(day: str) -> str:
     """Turn an ISO date into 'Today', 'Yesterday', a weekday, or a full date."""
     try:

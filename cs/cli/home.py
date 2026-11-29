@@ -61,6 +61,7 @@ from .workflow import (
     _older_than,
     _sessions,
     _tally,
+    _weight,
     cmd_archived,
     cmd_pins,
     cmd_unarchive,
@@ -195,37 +196,91 @@ def _home_items(period: int = 30,
     ]
 
 
-def _ask_window(screen) -> str | None:
-    """Ask for a custom archive cutoff until it parses; None on Esc."""
+def _pick_day(screen, eligible: list[tuple], sizes: dict[str, int]) -> str | None:
+    """Step to an exact cutoff day with live totals; None on Esc."""
     import curses
+    from datetime import datetime, timedelta, timezone
 
+    screen.keypad(True)
     theme = ui.tui_theme(curses)
     try:
         curses.curs_set(0)
         screen.bkgd(" ", theme["background"])
     except curses.error:
         pass
-    error = ""
+    today = datetime.now(timezone.utc).date()
+    day = today - timedelta(days=30)
+    steps = {curses.KEY_LEFT: (-1, 0), curses.KEY_RIGHT: (1, 0),
+             curses.KEY_DOWN: (0, -1), curses.KEY_UP: (0, 1),
+             curses.KEY_NPAGE: (0, -12), curses.KEY_PPAGE: (0, 12)}
+    notice = ""
     while True:
+        found = [r for r in eligible if r[1][:10] < day.isoformat()]
         screen.erase()
         height, width = screen.getmaxyx()
-        _addstr(screen, 0, 0, "◆  Archive · custom window", width, theme["title"])
-        lines = ("Archive what was last active before a cutoff. Type:",
-                 "  45d    days        2m / 18m    months",
-                 "  2y     years       2026-03-31  a date",
-                 "Skips running and pinned sessions; you confirm first.")
-        for y, text in enumerate(lines, 2):
-            _addstr(screen, y, 2, ui.trunc(text, width - 3), width - 3,
-                    theme["summary"] if y in (3, 4) else theme["label"])
-        if error:
-            _addstr(screen, 7, 2, ui.trunc(f"✗ {error}", width - 3), width - 3, theme["danger"])
-        entered = _prompt(screen, theme, height - 1, width, " older than: ", "")
-        if entered is None:
-            return None
+        _addstr(screen, 0, 0, "◆  Archive · pick a day", width, theme["title"])
+        _addstr(screen, 1, 3, ui.trunc("Archives what was last active before this day",
+                                       width - 4), width - 4, theme["label"])
+        ago = (today - day).days
+        label = (f"←  Before {day:%a} {day.day} {day:%b %Y}  →"
+                 f"   {'today' if not ago else f'{ago:,} day' + 's' * (ago != 1) + ' ago'}")
+        _addstr(screen, 3, 0, " " * width, width, theme["cursor"])
+        _addstr(screen, 3, 2, ui.trunc(label, width - 3), width - 3, theme["cursor"])
+        _addstr(screen, 5, 3, ui.trunc(f"{_sessions(len(found))}" + (
+            f" · {_tally(found, sizes)}" if found else " that old · press → for a later day"),
+            width - 4), width - 4, theme["turns"] if found else theme["number"])
+        footer = (f" {notice} " if notice
+                  else " ←→ day · ↑↓ month · PgUp/PgDn year · ↵ use it · Esc back ")
+        _addstr(screen, height - 1, 0,
+                footer if ui.cells(footer) <= width else " ←→ ↑↓ · ↵ · Esc ",
+                width, theme["status"])
+        screen.refresh()
         try:
-            return archive.cutoff(entered.strip().lower())
-        except ValueError as exc:
-            error = f"{entered.strip() or 'nothing'}: {exc}"
+            key = screen.getch()
+        except KeyboardInterrupt:
+            return None
+        notice = ""
+        if key in (27, ord("q"), ord("Q")):
+            return None
+        if key in (10, 13, curses.KEY_ENTER):
+            if found:
+                return day.isoformat()
+            notice = "Nothing was last active before that day"
+        elif key in steps:
+            days, months = steps[key]
+            day = min(archive.shift_months(day + timedelta(days=days), months), today)
+
+
+def _custom_cutoff(eligible: list[tuple], sizes: dict[str, int]) -> str | None:
+    """A month from a list with its totals, or an exact day; None on Esc."""
+    from datetime import datetime, timezone
+
+    icon = ui.menu_icon
+    first = datetime.now(timezone.utc).date().replace(day=1)
+    months = []
+    while True:
+        found = [r for r in eligible if r[1][:10] < first.isoformat()]
+        if not found:
+            break
+        months.append((first, found))
+        first = archive.shift_months(first, -1)
+    options = [(f"{icon('context')}  Exact day…", "",
+                "Step day by day with ←→ and by month with ↑↓, totals update live",
+                True)]
+    options += [(f"{icon('days')}  Before 1 {month:%b %Y}", _weight(found, sizes),
+                 _tally(found), True) for month, found in months]
+    while True:
+        choice = _curses_wrapper(
+            _pick, "Archive · pick a cutoff", options,
+            " ↑↓ choose · ↵ select · Esc back ",
+            "Archives what was last active before it · running and pinned are skipped")
+        if choice is None:
+            return None
+        if choice:
+            return months[choice - 1][0].isoformat()
+        day = _curses_wrapper(_pick_day, eligible, sizes)
+        if day is not None:
+            return day
 
 
 def cmd_archive_menu() -> bool:
@@ -239,6 +294,7 @@ def cmd_archive_menu() -> bool:
     hint = " ↑↓ or 1-9 choose · ↵ select · Esc back "
     icon = ui.menu_icon
     note = ""
+    sizes = db.state_sizes()
     try:
         while True:
             rows = _visible(_all_rows(), True)
@@ -247,27 +303,26 @@ def cmd_archive_menu() -> bool:
                      for label, before in ((label, archive.cutoff(key))
                                            for key, label in archive.PRESETS)]
             # ponytail: each preset re-filters the one read of the store.
-            options = [(f"{icon('archive')}  Browse archived", _sessions(len(stored)),
+            options = [(f"{icon('archive')}  Browse archived", _weight(stored, sizes),
                         f"{_tally(stored)} · a on a row restores it"
                         if stored else "Nothing archived yet · press a on any listing row",
                         bool(stored))]
-            options += [(f"{icon('days')}  Archive idle over {label}", _sessions(len(found)),
+            options += [(f"{icon('days')}  Archive idle over {label}", _weight(found, sizes),
                          f"{_tally(found)} · "
                          f"{_cutoff_label(before).removeprefix('last active ')}" if found
                          else f"No sessions {_cutoff_label(before)}", bool(found))
                         for label, before, found in older]
-            options.append((f"{icon('days')}  Custom window…", "type it",
-                            "Any age like 45d, 2m, 18m or 2y, or a date like 2026-03-31",
-                            True))
+            options.append((f"{icon('days')}  Custom window…", "",
+                            "Pick a month from a list, or step to an exact day", True))
             if stored:
-                options += [(f"{icon('recent')}  Restore all archived", _sessions(len(stored)),
+                options += [(f"{icon('recent')}  Restore all archived", _weight(stored, sizes),
                              f"{_tally(stored)} back in Recent", True),
                             (f"{icon('repos')}  Save archived as a ZIP", "~/cs-archive-….zip",
                              "Optional backup · masked Markdown transcripts and a manifest",
                              True)]
             live = len(rows) - len(_archived(rows))
             subtitle = (f"{_sessions(live)} in view · {len(stored):,} archived · "
-                        "Copilot's store is never changed")
+                        f"{ui.fmt_bytes(sum(sizes.values()))} on disk")
             subtitle, note = note or subtitle, ""
             choice = _curses_wrapper(_pick, "Archive · hide finished sessions, delete nothing",
                                      options, hint, subtitle)
@@ -279,7 +334,7 @@ def cmd_archive_menu() -> bool:
                 if choice <= len(older):
                     _label, before, found = older[choice - 1]
                 else:
-                    before = _curses_wrapper(_ask_window)
+                    before = _custom_cutoff(_older_than("9999-12-31", rows), sizes)
                     if before is None:
                         continue
                     found = _older_than(before, rows)
@@ -289,12 +344,12 @@ def cmd_archive_menu() -> bool:
                 question = f"Archive {_sessions(len(found))} {_cutoff_label(before)}?"
                 while True:
                     answer = _curses_wrapper(_pick, question, [
-                        (f"{icon('archive')}  Archive them", _sessions(len(found)),
+                        (f"{icon('archive')}  Archive them", _weight(found, sizes),
                          f"{_tally(found)} · undo with Restore or cs unarchive", True),
                         (f"{icon('search')}  Show them first", "",
                          "Opens the list; q comes back here", True),
                         ("←   Back", "", "Nothing changes", True)], hint,
-                        "Hidden from Recent, Home and cs next · still in All and search")
+                        "Hidden from Recent and Home, still in All · files stay on disk")
                     if answer != 1:
                         break
                     _interactive_listing(_with_assets(found),

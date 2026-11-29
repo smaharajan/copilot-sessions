@@ -319,6 +319,27 @@ def _session_state() -> Path:
     return default_db_path().parent / "session-state"
 
 
+def state_sizes() -> dict[str, int]:
+    """Bytes in each session's session-state folder, by id. Only reads."""
+    sizes: dict[str, int] = {}
+    try:
+        entries = list(os.scandir(_session_state()))
+    except OSError:
+        return sizes
+    for entry in entries:
+        if not entry.is_dir(follow_symlinks=False):
+            continue
+        total = 0
+        for folder, _dirs, files in os.walk(entry.path):
+            for name in files:
+                try:
+                    total += os.lstat(os.path.join(folder, name)).st_size
+                except OSError:
+                    pass
+        sizes[entry.name] = total
+    return sizes
+
+
 def _yaml_fields(text: str, wanted: tuple[str, ...]) -> dict[str, str]:
     """Top-level scalars from a flat YAML mapping, in the forms Copilot writes.
 

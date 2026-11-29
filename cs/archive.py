@@ -22,6 +22,12 @@ from . import db, events, export, redact
 PRESETS = (("1y", "1 year"), ("6m", "6 months"), ("3m", "3 months"), ("30d", "30 days"))
 
 
+def shift_months(day: date, months: int) -> date:
+    """`day` moved by whole calendar months, clamped at shorter month ends."""
+    year, month = divmod(day.year * 12 + day.month - 1 + months, 12)
+    return date(year, month + 1, min(day.day, calendar.monthrange(year, month + 1)[1]))
+
+
 def cutoff(keep: str, today: date | None = None) -> str:
     """First UTC date to keep, clamped at the end of shorter months.
 
@@ -42,10 +48,7 @@ def cutoff(keep: str, today: date | None = None) -> str:
     try:
         if unit == "d":
             return (today - timedelta(days=amount)).isoformat()
-        months = amount * 12 if unit == "y" else amount
-        year, month = divmod(today.year * 12 + today.month - 1 - months, 12)
-        day = min(today.day, calendar.monthrange(year, month + 1)[1])
-        return date(year, month + 1, day).isoformat()
+        return shift_months(today, -(amount * 12 if unit == "y" else amount)).isoformat()
     except (OverflowError, ValueError) as exc:
         raise ValueError("--older-than window is too large") from exc
 
