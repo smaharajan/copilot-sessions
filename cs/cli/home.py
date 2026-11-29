@@ -63,8 +63,10 @@ from .workflow import (
     _tally,
     _weight,
     cmd_archived,
+    cmd_move_files,
     cmd_pins,
     cmd_unarchive,
+    same_disk,
 )
 
 
@@ -283,6 +285,55 @@ def _custom_cutoff(eligible: list[tuple], sizes: dict[str, int]) -> str | None:
             return day
 
 
+def _ask_folder(screen, initial: str) -> str | None:
+    """Type the folder archived files move to; None on Esc."""
+    import curses
+
+    theme = ui.tui_theme(curses)
+    try:
+        curses.curs_set(0)
+        screen.bkgd(" ", theme["background"])
+    except curses.error:
+        pass
+    screen.erase()
+    height, width = screen.getmaxyx()
+    _addstr(screen, 0, 0, "◆  Archive · where should the files go?", width, theme["title"])
+    for row, text in enumerate((
+            "Pick a folder outside ~/.copilot, such as an",
+            "external or roomier disk; it is made if missing.",
+            "Each session folder moves whole, nothing is",
+            "deleted, and restoring a session moves it back.",
+            "", "↵ move here · Esc back"), start=2):
+        _addstr(screen, row, 2, text, width - 2, theme["help" if row > 5 else "summary"])
+    return _prompt(screen, theme, min(9, height - 1), width, " folder: ", initial)
+
+
+def _move_menu(movable: list[tuple], sizes: dict[str, int], hint: str) -> str | None:
+    """Pick a folder and confirm; the folder to move to, or None."""
+    icon = ui.menu_icon
+    last = next(reversed(ui.moved_map().values()), None)
+    folder = last or str(Path("~") / "cs-archive-files")
+    while True:
+        answer = _curses_wrapper(_ask_folder, folder)
+        if not answer or not answer.strip():
+            return None
+        folder = answer.strip()
+        target = Path(folder).expanduser()
+        warn = ("same disk, so free space stays the same"
+                if same_disk(target if target.exists() else target.parent)
+                else "frees that space · restoring moves them back")
+        weight = _weight(movable, sizes)
+        choice = _curses_wrapper(_pick, f"Move the files of {weight}?", [
+            (f"{icon('move')}  Move them", weight,
+             "Whole session-state folders · cs still reads them there", True),
+            (f"{icon('context')}  Another folder…", "", "Type a different place", True),
+            ("←   Back", "", "Nothing changes", True)], hint, f"To {folder} · {warn}")
+        if choice == 0:
+            return folder
+        if choice != 1:
+            return None
+
+
 def cmd_archive_menu() -> bool:
     """Browse, archive by age, restore, or back up archived sessions."""
     import curses
@@ -307,32 +358,56 @@ def cmd_archive_menu() -> bool:
                         f"{_tally(stored)} · a on a row restores it"
                         if stored else "Nothing archived yet · press a on any listing row",
                         bool(stored))]
+            actions = ["browse"]
             options += [(f"{icon('days')}  Archive idle over {label}", _weight(found, sizes),
                          f"{_tally(found)} · "
                          f"{_cutoff_label(before).removeprefix('last active ')}" if found
                          else f"No sessions {_cutoff_label(before)}", bool(found))
                         for label, before, found in older]
+            actions += [("preset", item) for item in older]
             options.append((f"{icon('days')}  Custom window…", "",
                             "Pick a month from a list, or step to an exact day", True))
+            actions.append("custom")
+            moved = ui.moved_map()
+            movable = [r for r in stored if r[0] in sizes]
             if stored:
                 options += [(f"{icon('recent')}  Restore all archived", _weight(stored, sizes),
-                             f"{_tally(stored)} back in Recent", True),
+                             f"{_tally(stored)} back in Recent"
+                             + (" · moved files come back too" if moved else ""), True),
+                            (f"{icon('move')}  Free disk: move their files",
+                             _weight(movable, sizes),
+                             "Moves their session-state folders out of ~/.copilot · "
+                             "restoring brings them back" if movable
+                             else "Every archived session's files are already moved",
+                             bool(movable)),
                             (f"{icon('repos')}  Save archived as a ZIP", "~/cs-archive-….zip",
                              "Optional backup · masked Markdown transcripts and a manifest",
                              True)]
+                actions += ["restore", "move", "zip"]
             live = len(rows) - len(_archived(rows))
             subtitle = (f"{_sessions(live)} in view · {len(stored):,} archived · "
-                        f"{ui.fmt_bytes(sum(sizes.values()))} on disk")
+                        f"{ui.fmt_bytes(sum(sizes.values()))} in ~/.copilot"
+                        + (f" · {len(moved):,} moved out" if moved else ""))
             subtitle, note = note or subtitle, ""
             choice = _curses_wrapper(_pick, "Archive · hide finished sessions, delete nothing",
                                      options, hint, subtitle)
             if choice is None:
                 return True
-            if choice == 0:
+            action = actions[choice]
+            if action == "browse":
                 return bool(cmd_archived())
-            if choice <= len(older) + 1:
-                if choice <= len(older):
-                    _label, before, found = older[choice - 1]
+            if action == "move":
+                folder = _move_menu(movable, sizes, hint)
+                if folder is None:
+                    continue
+                print(f"Moving {_weight(movable, sizes)} of files…", flush=True)
+                cmd_move_files(Path(folder).expanduser(), lambda done, total: print(
+                    f"\r  {done:,}/{total:,}", end="\n" if done == total else "",
+                    flush=True))
+                return False
+            if action == "custom" or action[0] == "preset":
+                if action != "custom":
+                    _label, before, found = action[1]
                 else:
                     before = _custom_cutoff(_older_than("9999-12-31", rows), sizes)
                     if before is None:
@@ -365,7 +440,7 @@ def cmd_archive_menu() -> bool:
                           f"them back.{ui.RST}")
                     return False
                 continue
-            if choice == len(older) + 2:
+            if action == "restore":
                 answer = _curses_wrapper(_pick, f"Restore {_sessions(len(stored))}?", [
                     (f"{icon('recent')}  Restore them", _sessions(len(stored)),
                      "They return to Recent at once", True),
@@ -1749,6 +1824,8 @@ def cmd_help() -> None:
     cs archive --older-than 6m [--yes]   Preview, then archive by age
                           {ui.DIM}Skips running and pinned. 45d, 6m, 2y or 2026-03-31.{ui.RST}
     cs archived [--zip F] List archived sessions · --zip saves a masked copy
+    cs archived --move-files DIR   Free disk: move their files to DIR
+                          {ui.DIM}Copies are checked first; restoring moves them back.{ui.RST}
     cs unarchive <ref...>|--all   Restore archived sessions
     cs search <words>     Full-text search, best match first
                           {ui.DIM}Searches names, summaries, repos, both sides of every turn and

@@ -721,6 +721,7 @@ cs archived                      # list archived sessions
 cs unarchive 3                   # restore one
 cs unarchive --all               # restore everything
 cs archived --zip ~/old.zip      # optional: save a masked copy as a ZIP
+cs archived --move-files /Volumes/Big/cs   # free disk: move their files out
 ```
 
 | An archived session is… | Where |
@@ -745,7 +746,7 @@ cs archived --zip ~/old.zip      # optional: save a masked copy as a ZIP
   file or to write inside `COPILOT_HOME`.
 
 On the home screen, **Find → Archive** browses archived sessions, archives
-by age, restores them all, or saves the ZIP to
+by age, restores them all, moves their files out, or saves the ZIP to
 `~/cs-archive-YYYY-MM-DD-HHMMSS.zip`. Every choice shows how many sessions
 it covers and the disk their `session-state` folders hold, and the
 highlighted one adds their turns, AI credits and repos/dirs. Next to the
@@ -754,9 +755,26 @@ with the same totals, or steps to an exact day (`←→` day, `↑↓` month,
 `PgUp`/`PgDn` year) with totals that update as you move. Nothing changes
 until you confirm.
 
-Archiving hides; it does not free disk. The sizes show where the space
-is, but the files stay in `~/.copilot` because `cs` never changes
-Copilot's data.
+Archiving hides; it does not free disk on its own. To free it, **Free
+disk: move their files** (or `cs archived --move-files DIR`) moves each
+archived session's `session-state/<id>` folder whole to a folder you pick
+outside `~/.copilot`, such as an external disk:
+
+- **Nothing is deleted.** On the same disk the folder is renamed. Across
+  disks it is copied to `DIR/.<id>.partial`, every file's size is checked
+  against the original, and only then is the original removed; a copy that
+  does not match is discarded and the original stays.
+- **`cs` still reads them.** Names, events and transcripts follow the
+  folder to its new place, which `cs` records in `settings.json`.
+- **Restoring moves it back.** `cs unarchive`, Restore all and `a` on an
+  archived row return the folder to `~/.copilot`. If Copilot has made a new
+  folder for that session meanwhile, both are kept and `cs` says so.
+- **It refuses** a folder inside `~/.copilot`, a running session, and a
+  destination that already exists. Picking a folder on the same disk only
+  shrinks `~/.copilot`; `cs` says so before and after.
+
+This is the one place `cs` changes Copilot's data, and only when you
+confirm it. The store itself stays read-only.
 
 ---
 

@@ -56,7 +56,10 @@ it and do not require it.
 These are enforced by review, and mostly by tests:
 
 - **Never open the store for writing.** `mode=ro` is the only path in. There is
-  no write feature waiting to be added.
+  no write feature waiting to be added. The one change `cs` makes to Copilot's
+  files is `archive.move_files`/`restore_files`: whole `session-state` folders
+  moved on explicit confirmation, verified before the original goes, never
+  deleted. Do not widen it.
 - **Never print stored text directly.** Session content is untrusted input. It
   goes through `redact.py` and the sanitising path in `ui.py` first — masking
   applies to files and pipes exactly as it does to the screen.

@@ -9,6 +9,7 @@ import time
 from datetime import date
 
 from .. import (
+    archive,
     db,
     redact,
     ui,
@@ -358,7 +359,8 @@ def _toggle_archive(row: tuple) -> str:
     sid = row[0]
     if sid in _archived([row]):
         done = ui.unarchive_sessions([sid])
-        text = "restored to Recent"
+        back, _left = archive.restore_files([sid])
+        text = "restored to Recent" + (" · files moved back" if back else "")
     else:
         done = ui.archive_sessions({sid: row[1] or ""})
         text = "archived · still in All sessions and search"

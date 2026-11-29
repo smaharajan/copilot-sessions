@@ -371,6 +371,37 @@ def archived_map() -> dict[str, str]:
             if isinstance(sid, str) and sid and isinstance(at, str)}
 
 
+_MOVED_CACHE: tuple[tuple, dict[str, str]] | None = None
+
+
+def moved_map() -> dict[str, str]:
+    """Session id → the folder its session-state folder was moved into."""
+    global _MOVED_CACHE
+    try:
+        st = settings_path().stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {}
+    if _MOVED_CACHE is None or _MOVED_CACHE[0] != stamp:
+        raw = _load_settings().get("moved")
+        _MOVED_CACHE = (stamp, {sid: base for sid, base in raw.items()
+                                if isinstance(sid, str) and sid and isinstance(base, str)}
+                        if isinstance(raw, dict) else {})
+    return dict(_MOVED_CACHE[1])
+
+
+def mark_moved(marks: dict[str, str | None]) -> bool:
+    """Record where folders went; a None destination forgets the session."""
+    settings = _load_settings()
+    moved = {**moved_map(), **marks}
+    moved = {sid: base for sid, base in moved.items() if base}
+    if moved:
+        settings["moved"] = moved
+    else:
+        settings.pop("moved", None)
+    return _save_settings(settings)
+
+
 def archive_sessions(marks: dict[str, str]) -> bool:
     """Archive sessions as of the Last Active given for each. Idempotent."""
     settings = _load_settings()
@@ -1386,6 +1417,8 @@ _MENU_GLYPHS: dict[str, tuple[str, str]] = {
     "live": ("📡", "l"),
     "all": ("📚", "="),
     "archive": ("📁", "["),
+    # Moves archived sessions' files out of ~/.copilot.
+    "move": ("🚚", "<"),
     "search": ("🔍", "/"),
     "repos": ("📦", "#"),
     "stats": ("📊", "%"),

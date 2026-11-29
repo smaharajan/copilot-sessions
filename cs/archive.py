@@ -7,9 +7,11 @@ store is never written. The ZIP is a portable copy, not a move.
 from __future__ import annotations
 
 import calendar
+import errno
 import json
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 from contextlib import closing
@@ -17,7 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from . import db, events, export, redact
+from . import db, events, export, redact, ui
 
 PRESETS = (("1y", "1 year"), ("6m", "6 months"), ("3m", "3 months"), ("30d", "30 days"))
 
@@ -51,6 +53,94 @@ def cutoff(keep: str, today: date | None = None) -> str:
         return shift_months(today, -(amount * 12 if unit == "y" else amount)).isoformat()
     except (OverflowError, ValueError) as exc:
         raise ValueError("--older-than window is too large") from exc
+
+
+def _inventory(root: Path) -> list[tuple[str, int]]:
+    found = []
+    for folder, _dirs, files in os.walk(root):
+        for name in files:
+            path = os.path.join(folder, name)
+            found.append((os.path.relpath(path, root), os.lstat(path).st_size))
+    return sorted(found)
+
+
+def _move(src: Path, dest: Path) -> None:
+    """Rename; across disks, copy, check every file, then remove the original."""
+    try:
+        os.rename(src, dest)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    partial = dest.with_name(f".{dest.name}.partial")
+    shutil.rmtree(partial, ignore_errors=True)
+    shutil.copytree(src, partial, symlinks=True)
+    if _inventory(src) != _inventory(partial):
+        shutil.rmtree(partial, ignore_errors=True)
+        raise OSError(f"the copy of {src.name} did not match; the original is untouched")
+    os.rename(partial, dest)
+    shutil.rmtree(src)
+
+
+def move_files(ids, target: Path, progress=None) -> tuple[list[tuple[str, int]],
+                                                          list[tuple[str, str]]]:
+    """Move sessions' session-state folders into `target`. Nothing is deleted.
+
+    Returns (moved id and bytes, skipped id and why). Running sessions and
+    names already taken in `target` are skipped; restore_files undoes it.
+    """
+    home = db.default_db_path().parent.resolve()
+    target = target.expanduser().resolve()
+    if target.is_relative_to(home):
+        raise ValueError(f"{target} is inside {home}; pick a folder outside it")
+    target.mkdir(parents=True, exist_ok=True)
+    state = db._session_state()
+    running = {sid for sid, _pid in db.running_sessions()}
+    todo = [sid for sid in ids if db._session_file(sid, "") is not None
+            and (state / sid).is_dir() and not (state / sid).is_symlink()]
+    moved, skipped = [], []
+    for done, sid in enumerate(todo, 1):
+        if progress:
+            progress(done, len(todo))
+        dest = target / sid
+        if sid in running:
+            skipped.append((sid, "in use by a running Copilot CLI"))
+            continue
+        if dest.exists():
+            skipped.append((sid, f"{dest} already exists"))
+            continue
+        size = sum(n for _p, n in _inventory(state / sid))
+        try:
+            _move(state / sid, dest)
+        except OSError as exc:
+            skipped.append((sid, str(exc)))
+            continue
+        ui.mark_moved({sid: str(target)})
+        moved.append((sid, size))
+    return moved, skipped
+
+
+def restore_files(ids=None) -> tuple[list[str], list[tuple[str, str]]]:
+    """Move folders that move_files moved back, all of them when ids is None."""
+    marks = ui.moved_map()
+    state = db._session_state()
+    restored, skipped = [], []
+    for sid in [s for s in (marks if ids is None else ids) if s in marks]:
+        src, dest = Path(marks[sid]) / sid, state / sid
+        if dest.exists():
+            skipped.append((sid, "Copilot has a new folder for it; both are kept"))
+            continue
+        if not src.is_dir():
+            skipped.append((sid, f"not found in {marks[sid]}"))
+            continue
+        try:
+            _move(src, dest)
+        except OSError as exc:
+            skipped.append((sid, str(exc)))
+            continue
+        ui.mark_moved({sid: None})
+        restored.append(sid)
+    return restored, skipped
 
 
 def _text(value) -> str:

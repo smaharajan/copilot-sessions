@@ -217,6 +217,41 @@ def cmd_unarchive(refs: list[str], everything: bool = False) -> None:
         sys.exit(1)
     restored = len(ids) if everything else sum(sid in marks for sid in ids)
     print(f"  Restored {_sessions(restored)}.")
+    _report_files(*archive.restore_files(None if everything else ids), "back to ~/.copilot")
+
+
+def _report_files(done: list, skipped: list[tuple[str, str]], where: str) -> None:
+    if done:
+        print(f"  Moved the files of {_sessions(len(done))} {where}.")
+    for sid, why in skipped:
+        print(f"  {ui.DIM}left {_stable_ref(sid) or sid[:8]}: "
+              f"{redact.one_line(redact.redact(why))}{ui.RST}")
+
+
+def same_disk(target: Path) -> bool:
+    try:
+        return target.stat().st_dev == db._session_state().stat().st_dev
+    except OSError:
+        return False
+
+
+def cmd_move_files(target: Path, progress=None) -> int:
+    """Move archived sessions' session-state folders out of ~/.copilot."""
+    try:
+        moved, skipped = archive.move_files([r[0] for r in _archived_rows()],
+                                            target, progress)
+    except (OSError, ValueError) as exc:
+        print(f"error: {redact.one_line(redact.redact(str(exc)))}", file=sys.stderr)
+        return 1
+    where = redact.one_line(redact.redact(str(target.expanduser().resolve())))
+    if not moved and not skipped:
+        print("  No archived session folders left to move.")
+    _report_files(moved, skipped, f"({ui.fmt_bytes(sum(n for _s, n in moved))}) to {where}")
+    if moved:
+        freed = ("Same disk as ~/.copilot, so free space is unchanged."
+                 if same_disk(target) else "That space is free on this disk again.")
+        print(f"  {ui.DIM}{freed}\n  Restoring a session moves its files back.{ui.RST}")
+    return 0
 
 
 def _archived_rows() -> list[tuple]:
@@ -225,8 +260,10 @@ def _archived_rows() -> list[tuple]:
     return _with_assets(_visible([r for r in rows if r[0] in marked], True))
 
 
-def cmd_archived(output: Path | None = None) -> int | bool:
+def cmd_archived(output: Path | None = None, move: Path | None = None) -> int | bool:
     """Browse archived sessions, or save them to a new ZIP with `output`."""
+    if move is not None:
+        return cmd_move_files(move)
     if output is not None:
         try:
             target, count = archive.write([r[0] for r in _archived_rows()], output)

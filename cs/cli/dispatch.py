@@ -656,9 +656,14 @@ def _dispatch(argv: list[str] | None = None) -> int:
                                 description="Browse archived sessions.")
         parser.add_argument("--zip", type=Path, metavar="FILE",
                             help="save a copy of archived transcripts to a new ZIP")
+        parser.add_argument("--move-files", type=Path, metavar="DIR",
+                            help="move archived sessions' session-state folders to DIR "
+                                 "to free ~/.copilot; restoring moves them back")
         options = parser.parse_args(rest)
-        if options.zip is not None:
-            return cmd_archived(options.zip)
+        if options.zip is not None and options.move_files is not None:
+            parser.error("give --zip or --move-files, not both")
+        if options.zip is not None or options.move_files is not None:
+            return cmd_archived(options.zip, options.move_files)
         cmd_archived()
     elif cmd in ("search", "find", "grep"):
         name, rest, error = _save_option(rest)

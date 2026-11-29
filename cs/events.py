@@ -61,7 +61,7 @@ _DIGEST_TYPES = (
 
 def events_path(session_id: str) -> Path:
     """Where Copilot keeps a session's event log. It may not exist."""
-    return db._session_state() / session_id / "events.jsonl"
+    return db.state_dir(session_id) / "events.jsonl"
 
 
 def cache_path() -> Path:

@@ -203,10 +203,12 @@ def session_names() -> dict[str, tuple[str, bool]]:
         _SESSION_NAMES_CACHE = names
         _SESSION_NAMES_FINGERPRINT = fingerprint
         return names
-    for folder in folders:
-        found = session_name(folder.name)
+    from . import ui
+
+    for sid in [folder.name for folder in folders] + list(ui.moved_map()):
+        found = None if sid in names else session_name(sid)
         if found:
-            names[folder.name] = found
+            names[sid] = found
     _SESSION_NAMES_CACHE = names
     _SESSION_NAMES_FINGERPRINT = fingerprint
     return names
@@ -224,7 +226,7 @@ def _session_file(session_id: str, name: str) -> Path | None:
     if not session_id or session_id in (".", "..") or "/" in session_id or "\\" in session_id:
         return None
     try:
-        root = _session_state().resolve()
+        root = state_dir(session_id).parent.resolve()
         path = (root / session_id / name).resolve()
     except (OSError, ValueError, RuntimeError):
         return None
@@ -317,6 +319,17 @@ def _pid_alive(pid: int) -> bool:
 
 def _session_state() -> Path:
     return default_db_path().parent / "session-state"
+
+
+def state_dir(session_id: str) -> Path:
+    """A session's session-state folder: Copilot's own, else where cs moved it."""
+    live = _session_state() / session_id
+    if live.exists():
+        return live
+    from . import ui
+
+    base = ui.moved_map().get(session_id)
+    return Path(base) / session_id if base else live
 
 
 def state_sizes() -> dict[str, int]:

@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 from support import Screen, StoreTest, _Tty, _write_events
 
-from cs import archive, cli, db, ui
+from cs import archive, cli, db, events, ui
 
 _TITLE = "Build Three.js portal"
 
@@ -126,6 +126,83 @@ class ArchiveTest(_ArchiveBase):
         for bad in ("2024-02-30", "2024-03-02", "0d", "45"):
             with self.assertRaises(ValueError):
                 archive.cutoff(bad, date(2024, 3, 1))
+
+    def test_moving_files_frees_copilot_home_and_restore_brings_them_back(self):
+        self._add("sess-old", "Old idle work", 400)
+        state = self.store.parent / "session-state"
+        folder = state / "sess-old"
+        (folder / "files").mkdir(parents=True)
+        (folder / "files" / "big.bin").write_bytes(b"x" * 5000)
+        (folder / "workspace.yaml").write_text("name: Renamed old work\nuser_named: true\n")
+        _write_events(self.store.parent, "sess-old", [
+            {"type": "user.message", "data": {"content": "old question"}}])
+        (state / "sess-live").mkdir()
+        target = self.output.parent / "moved"
+
+        # Only archived sessions move.
+        self.assertEqual(self._run("archived", "--move-files", str(target))[0], 0)
+        self.assertFalse(target.exists() and any(target.iterdir()))
+        self._run("archive", "sess-old")
+        code, out = self._run("archived", "--move-files", str(target))
+        self.assertEqual(code, 0, out)
+        self.assertIn("Moved the files of 1 session", out)
+        self.assertFalse(folder.exists())
+        self.assertEqual((target / "sess-old" / "files" / "big.bin").stat().st_size, 5000)
+        # cs still finds its name and its event log where it went.
+        self.assertIn("Renamed old work", self._run("all", "--csv")[1])
+        self.assertEqual(events.events_path("sess-old"),
+                         target.resolve() / "sess-old" / "events.jsonl")
+
+        code, out = self._run("unarchive", "sess-old")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((folder / "files" / "big.bin").stat().st_size, 5000)
+        self.assertFalse((target / "sess-old").exists())
+        self.assertEqual(ui.moved_map(), {})
+
+    def test_moving_across_disks_copies_checks_then_removes(self):
+        import errno
+        import shutil
+
+        state = self.store.parent / "session-state"
+        for sid in ("sess-a", "sess-b"):
+            (state / sid / "files").mkdir(parents=True)
+            (state / sid / "files" / "big.bin").write_bytes(b"x" * 4000)
+        rename, copytree = os.rename, shutil.copytree
+
+        def other_disk(src, dest):
+            if Path(src).parent == state:
+                raise OSError(errno.EXDEV, "cross-device link")
+            return rename(src, dest)
+
+        def short_copy(src, dest, *args, **kw):
+            copytree(src, dest, *args, **kw)
+            if Path(dest).name.endswith(".partial"):
+                (Path(dest) / "files" / "big.bin").write_bytes(b"x")
+
+        target = self.output.parent / "external"
+        with patch("cs.archive.os.rename", other_disk):
+            moved, _ = archive.move_files(["sess-a"], target)
+            with patch("cs.archive.shutil.copytree", short_copy):
+                _, skipped = archive.move_files(["sess-b"], target)
+        self.assertEqual(moved, [("sess-a", 4000)])
+        self.assertFalse((state / "sess-a").exists())
+        self.assertEqual((target / "sess-a" / "files" / "big.bin").stat().st_size, 4000)
+        # A copy that does not match leaves the original where it was.
+        self.assertIn("did not match", skipped[0][1])
+        self.assertEqual((state / "sess-b" / "files" / "big.bin").stat().st_size, 4000)
+        self.assertEqual(sorted(p.name for p in target.iterdir()), ["sess-a"])
+
+    def test_moving_files_refuses_copilot_home_and_running_sessions(self):
+        self._add("sess-old", "Old idle work", 400)
+        folder = self.store.parent / "session-state" / "sess-old"
+        folder.mkdir(parents=True)
+        self._run("archive", "sess-old")
+        inside = self.store.parent / "elsewhere"
+        self.assertNotEqual(self._run_err("archived", "--move-files", str(inside))[0], 0)
+        (folder / f"inuse.{os.getpid()}.lock").write_text("")
+        code, out = self._run("archived", "--move-files", str(self.output.parent / "m"))
+        self.assertIn("in use", out)
+        self.assertTrue(folder.exists())
 
     def test_zip_copies_archived_transcripts_including_log_only_and_masks_them(self):
         token = "ghp_" + "A" * 36  # gitleaks:allow
@@ -242,6 +319,22 @@ class ArchiveScreenTest(_ArchiveBase):
         folder = self.store.parent / "session-state" / "sess-old"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "events.jsonl").write_bytes(b"x" * 3000)
+
+    def test_home_archive_moves_files_after_asking_where(self):
+        self._old_with_files()
+        self._run("archive", "sess-old")
+        target = self.output.parent / "files"
+        home = Screen([*map(ord, "archive"), curses.KEY_ENTER])
+        # Browse, four presets, Custom, Restore all, then Free disk.
+        menu = Screen([ord("8"), curses.KEY_ENTER])
+        ask = Screen([*[127] * 40, *map(ord, str(target)), curses.KEY_ENTER])
+        confirm = Screen([curses.KEY_ENTER])
+        self._drive(cli.cmd_home, home, menu, ask, confirm, Screen([ord("q")]))
+        self.assertIn("Free disk", " ".join(menu.frames[0].values()))
+        self.assertIn("~/cs-archive-files", " ".join(ask.frames[0].values()))
+        self.assertIn("3.0 KB", " ".join(confirm.frame.values()))
+        self.assertEqual((target / "sess-old" / "events.jsonl").stat().st_size, 3000)
+        self.assertFalse((self.store.parent / "session-state" / "sess-old").exists())
 
     def test_home_archive_custom_lists_months_to_pick(self):
         self._old_with_files()

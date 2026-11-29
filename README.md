@@ -242,8 +242,10 @@ by age and add `--yes` to apply.
 and new activity restores a session on its own. **Find → Archive** does the
 same from the home screen, where every choice shows its sessions, turns, AI
 credits and disk size, and **Custom window…** lets you pick any month or step
-to an exact day. Archiving hides and frees no disk.
-`cs archived --zip <file>` saves an optional masked backup.
+to an exact day. Archiving hides; **Free disk: move their files**
+(`cs archived --move-files DIR`) then moves those sessions' `session-state`
+folders to a folder you pick, checks every copy, deletes nothing, and restoring
+moves them back. `cs archived --zip <file>` saves an optional masked backup.
 
 ### 🔬 Looking closer
 
@@ -469,6 +471,9 @@ reasoning behind them.
   outside it (`~/.config/cs/settings.json` for the theme, pins, notes, archive and daily budget,
   `~/.config/cs/.cs-last-index` for `#N` shortcuts). Users may keep a
   `$COPILOT_HOME/.cs-ignore` list that cs only reads.
+- The one exception is opt-in: `cs archived --move-files DIR` moves archived
+  sessions' `session-state` folders to `DIR` after you confirm, and restoring
+  moves them back. Nothing is deleted.
 - Copilot's per-session event logs (`session-state/<id>/events.jsonl`) are
   streamed read-only and reduced to **counts, names and timestamps**. That
   digest is cached in `~/.cache/cs/events-digest.json` (honours
