@@ -746,7 +746,8 @@ cs archived --zip ~/old.zip      # optional: save a masked copy as a ZIP
 
 On the home screen, **Find → Archive** browses archived sessions, archives
 by age — a preset, or **Custom window…** for any window or date — (with a
-count and a preview before anything changes), restores them
+count, the turns, AI credits and repos/dirs it covers, and a preview
+before anything changes), restores them
 all, or saves the ZIP to `~/cs-archive-YYYY-MM-DD-HHMMSS.zip`.
 
 ---

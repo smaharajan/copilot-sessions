@@ -262,4 +262,9 @@ class ArchiveScreenTest(_ArchiveBase):
                 back = [] if confirm else [Screen([27])]
                 self._drive(cli.cmd_home, home, menu, ask, *back, Screen([ord("q")]))
                 self.assertTrue(any("1 session" in text for text in menu.frame.values()))
+                # What the highlighted choice would hide: its turns, credits and repos.
+                self.assertTrue(any("1 turn · no credits · 1 repo/dir" in text
+                                    for text in menu.frame.values()))
+                self.assertTrue(any("1 turn · no credits · 1 repo/dir" in text
+                                    for text in ask.frames[0].values()))
                 self.assertEqual(list(ui.archived_map()), ["sess-old"] if confirm else [])

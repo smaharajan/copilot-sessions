@@ -60,6 +60,7 @@ from .workflow import (
     _cutoff_label,
     _older_than,
     _sessions,
+    _tally,
     cmd_archived,
     cmd_pins,
     cmd_unarchive,
@@ -247,12 +248,12 @@ def cmd_archive_menu() -> bool:
                                            for key, label in archive.PRESETS)]
             # ponytail: each preset re-filters the one read of the store.
             options = [(f"{icon('archive')}  Browse archived", _sessions(len(stored)),
-                        "See what is archived; press a on a row to restore it"
+                        f"{_tally(stored)} · a on a row restores it"
                         if stored else "Nothing archived yet · press a on any listing row",
                         bool(stored))]
             options += [(f"{icon('days')}  Archive idle over {label}", _sessions(len(found)),
-                         f"Hides sessions {_cutoff_label(before)} · skips running and "
-                         "pinned · you confirm first" if found
+                         f"{_tally(found)} · "
+                         f"{_cutoff_label(before).removeprefix('last active ')}" if found
                          else f"No sessions {_cutoff_label(before)}", bool(found))
                         for label, before, found in older]
             options.append((f"{icon('days')}  Custom window…", "type it",
@@ -260,7 +261,7 @@ def cmd_archive_menu() -> bool:
                             True))
             if stored:
                 options += [(f"{icon('recent')}  Restore all archived", _sessions(len(stored)),
-                             "Puts every archived session back in Recent", True),
+                             f"{_tally(stored)} back in Recent", True),
                             (f"{icon('repos')}  Save archived as a ZIP", "~/cs-archive-….zip",
                              "Optional backup · masked Markdown transcripts and a manifest",
                              True)]
@@ -289,7 +290,7 @@ def cmd_archive_menu() -> bool:
                 while True:
                     answer = _curses_wrapper(_pick, question, [
                         (f"{icon('archive')}  Archive them", _sessions(len(found)),
-                         "Undo any time: Archive → Restore, or cs unarchive", True),
+                         f"{_tally(found)} · undo with Restore or cs unarchive", True),
                         (f"{icon('search')}  Show them first", "",
                          "Opens the list; q comes back here", True),
                         ("←   Back", "", "Nothing changes", True)], hint,

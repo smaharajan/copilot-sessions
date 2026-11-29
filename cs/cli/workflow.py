@@ -112,6 +112,17 @@ def _sessions(count: int) -> str:
     return f"{count:,} session{'' if count == 1 else 's'}"
 
 
+def _tally(rows: list[tuple]) -> str:
+    """What a set of sessions adds up to: turns, AI credits, repos/dirs."""
+    turns = sum(r[5] or 0 for r in rows)
+    credits = ui.fmt_aiu(sum(r[6] or 0 for r in rows))
+    places = len({r[3] or r[4] for r in rows} - {""})
+    many = "s" if places != 1 else ""
+    return (f"{turns:,} turn{'s' if turns != 1 else ''} · "
+            f"{'no credits' if credits == '-' else credits + ' AI credits'} · "
+            f"{places:,} repo{many}/dir{many}")
+
+
 def _all_rows() -> list[tuple]:
     conn = db.connect()
     try:
@@ -168,6 +179,7 @@ def cmd_archive_older(window: str, apply: bool) -> int:
             _with_assets(rows), f"Archive preview · {_sessions(len(rows))} {label}",
             show_all=True)
         if rows:
+            print(f"  {_tally(rows)}.")
             print(f"  Nothing has changed. Run again with --yes to archive "
                   f"{'it' if len(rows) == 1 else 'them'}.\n")
         return 0
