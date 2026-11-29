@@ -82,6 +82,8 @@ ARGUMENTS = {
     "pin": ["sess-alpha"], "unpin": ["sess-alpha"],
     "note": ["sess-alpha", "fixture note"],
     "tag": ["sess-alpha", "wip"], "untag": ["sess-alpha", "wip"],
+    # A preview only: without --yes nothing is archived.
+    "archive": ["--older-than", "6m"], "unarchive": ["--all"],
 }
 
 # `-h`/`-v` are the same code as their words; running both proves nothing and

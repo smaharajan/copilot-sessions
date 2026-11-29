@@ -236,6 +236,12 @@ def _visible(rows: list[tuple], show_all: bool) -> list[tuple]:
     return [r for r in rows if not _is_hidden(r[2], r[5], r[6], prefixes)]
 
 
+def _archived(rows: list[tuple]) -> set[str]:
+    """Ids of rows still archived. New activity since archiving brings a row back."""
+    marks = ui.archived_map()
+    return {r[0] for r in rows if r[0] in marks and (r[1] or "") <= marks[r[0]]}
+
+
 def _no_summary(turns: int) -> str:
     """A missing summary says nothing about whether the session was used."""
     return "(no summary)" if turns == 0 else "(untitled)"
@@ -1347,6 +1353,7 @@ def _hint_line(width: int, mouse: bool, back: str = "quit") -> str:
         ("v/o session", "v show", 1),
         ("t transcript", "t read", 1),
         ("p pin", "p pin", 2),
+        ("a archive", "a archive", 2),
         ("/ filter", "/", 3),
         (f"q {back}", f"q {back}", 0),  # rank 0 never drops: it is the way out
     ]

@@ -25,6 +25,7 @@ from .. import (
 from ._common import (
     _HOME_ACTIVE,
     _addstr,
+    _archived,
     _capture,
     _curses_wrapper,
     _disable_mouse,
@@ -129,8 +130,9 @@ def _next_data(days: int = _NEXT_DAYS) -> dict:
     for sid in ui.pinned_ids():
         reasons[sid].append(("pinned", "pinned"))
     ranked = []
+    archived = _archived(list(everything.values()))
     for sid, why in reasons.items():
-        if sid not in everything:
+        if sid not in everything or sid in archived:
             continue
         ranked.append({
             **_session_fields(everything[sid]),
@@ -985,8 +987,17 @@ def cmd_saved_menu() -> bool:
     return cmd_search(saved[names[chosen]])
 
 
-def _pick(screen, title: str, options: list[str]) -> int | None:
-    """A one-column chooser: arrows or the mouse move, Enter picks, Esc leaves."""
+def _pick(screen, title: str, options: list,
+          hint: str = " ↑↓ choose · ↵ run the search · Esc back ",
+          subtitle: str = "") -> int | None:
+    """A one-column chooser: arrows or the mouse move, Enter picks, Esc leaves.
+
+    An option is a string, or `(label, count, detail, enabled)`: the count is
+    right-aligned, the detail explains the highlighted row under the list,
+    and a disabled row is dimmed and says why instead of opening.
+    """
+    rows = [(o, "", "", True) if isinstance(o, str) else o for o in options]
+    notice = ""
     import curses
 
     screen.keypad(True)
@@ -1006,18 +1017,35 @@ def _pick(screen, title: str, options: list[str]) -> int | None:
             screen.erase()
             height, width = screen.getmaxyx()
             _addstr(screen, 0, 0, f"◆  {title}", width, theme["title"])
-            visible = max(height - 3, 1)
+            top = 3 if subtitle else 2
+            if subtitle:
+                _addstr(screen, 1, 3, ui.trunc(subtitle, width - 4), width - 4, theme["label"])
+            details = any(row[2] for row in rows)
+            visible = max(height - top - (4 if details else 1), 1)
             offset = min(max(offset, cursor - visible + 1), cursor)
             for row, index in enumerate(range(offset, min(offset + visible,
-                                                          len(options))), 2):
+                                                          len(rows))), top):
+                label, count, _detail, enabled = rows[index]
                 on = index == cursor
+                style = (theme["cursor"] if on
+                         else theme["summary"] if enabled else theme["number"])
                 if on:
                     _addstr(screen, row, 0, " " * width, width, theme["cursor"])
-                _addstr(screen, row, 2, ui.trunc(options[index], width - 3),
-                        width - 3, theme["cursor"] if on else theme["summary"])
-            hint = " ↑↓ choose · ↵ run the search · Esc back "
+                # Counts sit beside their labels, not across a wide window.
+                panel = min(width, 76)
+                room = panel - 3 - (ui.cells(count) + 2 if count else 0)
+                _addstr(screen, row, 2, ui.trunc(label, room), room, style)
+                if count:
+                    _addstr(screen, row, panel - ui.cells(count) - 2, count, ui.cells(count),
+                            style if on or not enabled else theme["turns"])
+            if details:
+                y = top + min(visible, len(rows)) + 1
+                _addstr(screen, y, 2, "─" * (min(width, 76) - 4), width - 4, theme["separator"])
+                _addstr(screen, y + 1, 3, ui.trunc(rows[cursor][2], width - 4),
+                        width - 4, theme["help"])
+            footer = f" {notice} " if notice else hint
             _addstr(screen, height - 1, 0,
-                    hint if ui.cells(hint) <= width else " ↑↓ · ↵ · Esc ",
+                    footer if ui.cells(footer) <= width else " ↑↓ · ↵ · Esc ",
                     width, theme["status"])
             screen.refresh()
             try:
@@ -1025,26 +1053,33 @@ def _pick(screen, title: str, options: list[str]) -> int | None:
             except KeyboardInterrupt:
                 return None
             event = _mouse_event(screen, curses, key, last_click, pending)
+            if key != -1:
+                notice = ""
             if event:
                 kind, _x, y = event
-                if kind in ("move", "click", "double") and 2 <= y < 2 + visible:
-                    if offset + y - 2 < len(options):
-                        cursor = offset + y - 2
-                        if kind == "double":
+                if kind in ("move", "click", "double") and top <= y < top + visible:
+                    if offset + y - top < len(rows):
+                        cursor = offset + y - top
+                        if kind == "double" and rows[cursor][3]:
                             return cursor
                 elif kind == "wheel-up":
                     cursor = max(cursor - 1, 0)
                 elif kind == "wheel-down":
-                    cursor = min(cursor + 1, len(options) - 1)
+                    cursor = min(cursor + 1, len(rows) - 1)
                 continue
             if key in (27, ord("q"), ord("Q")):
                 return None
             if key in (10, 13, curses.KEY_ENTER):
-                return cursor
-            if key == curses.KEY_UP:
+                if rows[cursor][3]:
+                    return cursor
+                notice = rows[cursor][2] or "nothing to do here"
+            elif key == curses.KEY_UP:
                 cursor = max(cursor - 1, 0)
             elif key == curses.KEY_DOWN:
-                cursor = min(cursor + 1, len(options) - 1)
+                cursor = min(cursor + 1, len(rows) - 1)
+            elif ord("1") <= key <= ord("9") and key - ord("1") < len(rows):
+                # A number jumps to its row; Enter still decides.
+                cursor = key - ord("1")
     finally:
         if mouse:
             _disable_mouse()

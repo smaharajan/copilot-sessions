@@ -232,6 +232,16 @@ lists sessions that touched a file. **`cs cleanup`** lists stale pins, quiet
 `wip` tags and abandoned handoffs, and ends with the commands that would tidy
 them — it never removes anything itself.
 
+**Archive finished sessions** to keep Recent short. Nothing is deleted:
+an archived session leaves `cs recent`, the Home resume line and `cs next`,
+and stays in `cs all` (marked), search, files, pins and every report. Press
+`a` on a row (`u` undoes it), run `cs archive <ref>`, or
+`cs archive --older-than 6m` to preview by age and add `--yes` to apply.
+`cs archived` lists them, `cs unarchive <ref>` or `--all` brings them back,
+and new activity restores a session on its own. **Find → Archive** does the
+same from the home screen; `cs archived --zip <file>` saves an optional
+masked backup.
+
 ### 🔬 Looking closer
 
 **`cs anomalies`** flags days and sessions that cost more than twice the
@@ -453,7 +463,7 @@ reasoning behind them.
 
 - The store (`~/.copilot/session-store.db`) is opened **read-only** — `mode=ro`
   on the SQLite URI. cs never writes to the store; its own sidecars live
-  outside it (`~/.config/cs/settings.json` for the theme, pins, notes and daily budget,
+  outside it (`~/.config/cs/settings.json` for the theme, pins, notes, archive and daily budget,
   `~/.config/cs/.cs-last-index` for `#N` shortcuts). Users may keep a
   `$COPILOT_HOME/.cs-ignore` list that cs only reads.
 - Copilot's per-session event logs (`session-state/<id>/events.jsonl`) are

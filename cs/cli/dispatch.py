@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+from argparse import ArgumentParser
+from pathlib import Path
 
 from .. import (
     __version__,
@@ -15,6 +17,7 @@ from ._common import (
     _REPORT_COLUMNS,
     _SORT_COLUMNS,
     _SORT_NAMES,
+    _archived,
     _visible,
     _with_assets,
 )
@@ -71,17 +74,22 @@ from .today import (
 )
 from .workflow import (
     budget_check,
+    cmd_archive,
+    cmd_archive_older,
+    cmd_archived,
     cmd_budget,
     cmd_note,
     cmd_pin,
     cmd_pins,
     cmd_tag,
+    cmd_unarchive,
     cmd_unpin,
     cmd_untag,
 )
 
 _COMPLETION_COMMANDS = (
-    "home", "recent", "all", "search", "repos", "stats", "cost", "efficiency",
+    "home", "recent", "all", "archive", "archived", "unarchive", "search", "repos",
+    "stats", "cost", "efficiency",
     "agents", "timeline", "yolo", "handoff", "audit", "skills", "profiles",
     "instructions", "hooks", "mcp", "standup", "daily", "coach", "rhythm",
     "context", "pin", "unpin", "pins", "note", "tag", "untag", "budget",
@@ -399,8 +407,11 @@ def _emit_data(cmd: str, rest: list[str], fmt: str) -> int:
         conn = db.connect()
         rows = db.recent_sessions(conn, days)
         conn.close()
-        rows = _with_assets(_visible(rows, show_all))
-        export.emit(export.sessions(days, show_all, rows), fmt)
+        rows = _visible(rows, show_all)
+        if not show_all:
+            archived = _archived(rows)
+            rows = [row for row in rows if row[0] not in archived]
+        export.emit(export.sessions(days, show_all, _with_assets(rows)), fmt)
         return 0
 
     if cmd in ("search", "find", "grep"):
@@ -613,6 +624,41 @@ def _dispatch(argv: list[str] | None = None) -> int:
             print(f"error: {error}", file=sys.stderr)
             return 1
         cmd_recent(days, show_all=True, sort_by=sort_by, descending=descending)
+    elif cmd == "archive":
+        parser = ArgumentParser(
+            prog="cs archive", allow_abbrev=False,
+            description="Hide finished sessions from Recent. Nothing is deleted.")
+        parser.add_argument("refs", nargs="*", metavar="REF",
+                            help="sessions to archive (#N, id or id prefix)")
+        parser.add_argument("--older-than", metavar="WINDOW",
+                            help="sessions last active before a window like 30d, 6m or 1y")
+        parser.add_argument("--yes", action="store_true",
+                            help="archive what --older-than previews")
+        options = parser.parse_args(rest)
+        if bool(options.refs) == bool(options.older_than) or (options.yes and options.refs):
+            parser.error("give session refs, or --older-than WINDOW [--yes]")
+        if options.refs:
+            cmd_archive(options.refs)
+            return 0
+        return cmd_archive_older(options.older_than, options.yes)
+    elif cmd == "unarchive":
+        parser = ArgumentParser(prog="cs unarchive", allow_abbrev=False,
+                                description="Bring archived sessions back to Recent.")
+        parser.add_argument("refs", nargs="*", metavar="REF")
+        parser.add_argument("--all", action="store_true", help="restore every archived session")
+        options = parser.parse_args(rest)
+        if bool(options.refs) == options.all:
+            parser.error("give session refs, or --all")
+        cmd_unarchive(options.refs, everything=options.all)
+    elif cmd == "archived":
+        parser = ArgumentParser(prog="cs archived", allow_abbrev=False,
+                                description="Browse archived sessions.")
+        parser.add_argument("--zip", type=Path, metavar="FILE",
+                            help="save a copy of archived transcripts to a new ZIP")
+        options = parser.parse_args(rest)
+        if options.zip is not None:
+            return cmd_archived(options.zip)
+        cmd_archived()
     elif cmd in ("search", "find", "grep"):
         name, rest, error = _save_option(rest)
         if not error:

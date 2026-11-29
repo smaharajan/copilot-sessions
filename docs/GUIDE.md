@@ -204,6 +204,8 @@ The same windows work from the shell: `cs cost all`, `cs efficiency 7`,
 | `n` / `N` | — | next / previous matching row, wrapping at the ends | — |
 | `v` `o` `t` | — | — | session page (`v` and `o` both) · transcript (`t`) |
 | `p` | — | — | pin / unpin the highlighted session |
+| `a` | — | — | archive the highlighted session, or restore it if archived |
+| `u` | — | — | undo the last `a`, while its notice is on screen (otherwise it starts the filter) |
 | `e` | — | — | replay the session a turn at a time |
 | `d` | — | — | mark for comparison; `d` on another compares the two |
 | `c` | — | — | in My asks: copy the ask, masked |
@@ -704,6 +706,46 @@ cs files 'src/*.py'     # wildcards, matched against the tail of the path
 
 Results are annotated `create` or `edit`. `cs show` lists a session's files too
 (`+` created, `~` edited).
+
+### `cs archive` — hide finished sessions, delete nothing
+
+Archiving takes a session off your working views. It does not delete,
+move or rewrite anything: the Copilot store is only ever read, and the
+archive is a list of session ids in `~/.config/cs/settings.json`.
+
+```bash
+cs archive 3 5 sess-abc12        # archive by listing number or id
+cs archive --older-than 6m       # preview what is older than six months
+cs archive --older-than 6m --yes # archive exactly that preview
+cs archived                      # list archived sessions
+cs unarchive 3                   # restore one
+cs unarchive --all               # restore everything
+cs archived --zip ~/old.zip      # optional: save a masked copy as a ZIP
+```
+
+| An archived session is… | Where |
+|---|---|
+| hidden from | `cs recent` (and its `--csv` / `--json`), the Home resume line, `cs next` |
+| still shown in | `cs all` (dimmed and labelled `(archived)`), search, `cs files`, pins, `cs show` / `cs read`, Day and every cost or stats report |
+
+- **New activity restores it.** If you resume an archived session, the
+  archive no longer applies once it is active again later than when you
+  archived it.
+- **`--older-than` is safe by default.** Without `--yes` it only previews.
+  It skips running sessions, pinned sessions and sessions already archived.
+  Windows are whole days (`30d`), calendar months (`6m`) or years (`1y`),
+  measured against the UTC date of the last activity.
+- **In a listing**, `a` archives the highlighted row and `u` undoes it.
+  `a` on an archived row (in All, or in `cs archived`) restores it.
+  `cs recent` says how many archived sessions it is not showing.
+- **The ZIP is a backup, not the archive.** It holds one Markdown transcript
+  per archived session and a `manifest.json`, with the same credential
+  masking as all other `cs` output. `cs` refuses to overwrite an existing
+  file or to write inside `COPILOT_HOME`.
+
+On the home screen, **Find → Archive** browses archived sessions, archives
+by age (with a count and a preview before anything changes), restores them
+all, or saves the ZIP to `~/cs-archive-YYYY-MM-DD-HHMMSS.zip`.
 
 ---
 
@@ -1747,7 +1789,7 @@ the same document in the reader.
 | 🔣 **Plain glyphs** | `CS_GLYPHS=ascii` replaces every emoji — the 👤/🤖 speaker marks *and* the landing screen's icons — with plain markers, for terminals that would draw hollow boxes |
 | 🧊 **Still screens** | `CS_MOTION=off` turns off every animation — the launch sequence, wipes, count-ups, bar growth, cursor glide, flashes, the live dot's pulse and the live spinner — and draws each screen settled; live data still refreshes |
 | 🎨 **Theme** | Choose **Themes** under Settings, or press `t` on the home screen, for 20 live-preview palettes; hover/single-click previews, `Enter` or double-click applies and returns home, and `Esc` cancels. The applied theme is remembered in `~/.config/cs/settings.json` and is what the next run starts in; `CS_THEME=<name>` overrides it for one run, and `CS_CONFIG_HOME`/`XDG_CONFIG_HOME` moves the file |
-| 📌 **Pins & budget** | `cs pin` / `unpin` / `pins`, `cs note`, `cs tag` / `untag`, and `cs budget [N|clear]`. Settings in `~/.config/cs/settings.json`. Listings mark pins and keep their own order (`p` toggles); home shows `spent/budget` for the last 24h when a budget is set (amber ≥70%, rose over). |
+| 📌 **Pins & budget** | `cs pin` / `unpin` / `pins`, `cs note`, `cs tag` / `untag`, `cs archive` / `unarchive` / `archived`, and `cs budget [N|clear]`. Settings in `~/.config/cs/settings.json`. Listings mark pins and keep their own order (`p` toggles); home shows `spent/budget` for the last 24h when a budget is set (amber ≥70%, rose over). |
 | 🔄 **Live data** | The landing page *and* an open session listing are re-read from the read-only session database every 60 seconds, so a session started in another window arrives without reopening the view; a session already listed keeps its `#N` and a new arrival takes the next free number. Search results are not re-read — re-ranking a result set under the reader is not a refresh. The landing page is rebuilt on the same heartbeat; credits show two decimals rather than rounded `k` totals, and returning from a view refreshes immediately if that deadline has passed |
 | 🗃️ **Event-log cache** | Views that read Copilot's per-session `events.jsonl` (tool failures, hooks that ran, sub-agents, model switches) keep a digest of **counts, names and timestamps only** in `~/.cache/cs/events-digest.json`; `XDG_CACHE_HOME` moves it. It is keyed by each log's size and modification time, so a changed log is re-read and an unchanged one never is. Deleting the file is always safe. A first, cold read of a large store reports progress on stderr |
 | 🎓 **Shared skills root** | Skills also load from `~/.agents/skills`, beside the Copilot home rather than inside it; `CS_AGENTS_HOME` points that root somewhere else |

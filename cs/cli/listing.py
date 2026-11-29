@@ -22,6 +22,7 @@ from ._common import (
     _SUMMARY_MIN,
     _TUI_COLUMNS,
     _addstr,
+    _archived,
     _curses_wrapper,
     _disable_mouse,
     _enable_mouse,
@@ -115,6 +116,10 @@ def _render_listing(
     index: dict[int, str] = {}
     current_day = None
     stuck = loop_ids([row[0] for row in rows])
+    archived = _archived(rows)
+    # A listing of nothing but archived sessions says so in its title; a
+    # label on every row would only crowd the summaries out.
+    labelled = archived if len(archived) < len(rows) else set()
     for sid, started, summary, repo, cwd, turns, nano_aiu, *kit_values in rows:
         skills, agents = (kit_values + [0, 0])[:2]
         day = started[:10]
@@ -138,11 +143,20 @@ def _render_listing(
         room = max(0, width - 25 - 11 - (14 if kit else 0)
                    - max(0, len(str(n)) - 3))
         tag = _project_tag(repo, cwd)
-        tag_span = min(22, room // 3) if tag and room >= 12 else 0
+        # Never more than the tag itself needs: what it does not use is the
+        # summary's.
+        tag_span = min(22, room // 3, ui.cells(tag)) if tag and room >= 12 else 0
         summary = redact.one_line(redact.redact(summary))
         # The tag costs its span plus the leading space and the '#'.
-        title_txt = (ui._fit(summary, room - tag_span - 2) if summary
+        # Spelled out rather than only dimmed: a pipe drops the colour.
+        # Dropped when it would leave the summary unreadable; the footer
+        # still counts the archived rows.
+        badge = (" (archived)" if sid in labelled
+                 and room - tag_span - 2 - len(" (archived)") >= 16 else "")
+        title_txt = (ui._fit(summary, room - tag_span - 2 - len(badge)) if summary
                      else f"{ui.DIM}{_no_summary(turns)}{ui.RST}")
+        if badge:
+            title_txt = f"{ui.DIM}{title_txt}{badge}{ui.RST}"
         tag_txt = f" {ui.SKY}#{ui._fit(tag, tag_span)}{ui.RST}" if tag_span else ""
         if room < 8:
             title_txt, tag_txt = "", ""
@@ -179,6 +193,9 @@ def _render_listing(
     if stuck:
         _note("! = a tool failed 3+ times in a row  ·  cs failures --loops",
               width - 4, indent=2)
+    if labelled:
+        _note(f"{len(labelled)} archived: hidden from Recent, nothing deleted"
+              "  ·  cs unarchive <ref> restores", width - 4, indent=2)
     if kit:
         _note("Skills = skills the session used  ·  Agents = sub-agents it ran"
               "  ·  cs show 1 names them and shows the evidence",
@@ -336,7 +353,19 @@ def _reread_listing(reload, rows: list[tuple], title: str,
     return fresh, fresh_title, numbers, here
 
 
-_LISTING_KEYS = frozenset("vVoOtTrRsSgGqQpP/")
+def _toggle_archive(row: tuple) -> str:
+    """Archive a listing row, or restore it if archived. Returns what happened."""
+    sid = row[0]
+    if sid in _archived([row]):
+        done = ui.unarchive_sessions([sid])
+        text = "restored to Recent"
+    else:
+        done = ui.archive_sessions({sid: row[1] or ""})
+        text = "archived · still in All sessions and search"
+    return text if done else "could not write settings"
+
+
+_LISTING_KEYS = frozenset("vVoOtTrRsSgGqQpPaA/")
 
 
 def _listing_tui(
@@ -420,6 +449,9 @@ def _listing_tui(
     # Sessions the event-log cache already knows got stuck. Cache only, and
     # read again only when the rows change, so a heartbeat never reads a log.
     stuck_for, stuck = None, set()
+    # The last archive toggle, so 'u' can take it back, and what the footer
+    # says about it until the next key.
+    undo, notice = None, ""
 
     try:
         while True:
@@ -433,6 +465,7 @@ def _listing_tui(
                 sorted_rows.sort(key=lambda row: not _named_for(row, q))
             if stuck_for is not rows:
                 stuck_for, stuck = rows, loop_ids([row[0] for row in rows])
+            archived = _archived(rows)
             if follow is not None:
                 # Re-sorting moves rows around; keep the highlight on the session
                 # the user picked rather than on whatever lands at that position.
@@ -565,7 +598,7 @@ def _listing_tui(
                     "summary": (ui.trunc(
                         redact.one_line(redact.redact(summary)) or _no_summary(turns),
                         summary_width - 1,
-                    ), theme["summary"]),
+                    ), theme["number"] if sid in archived else theme["summary"]),
                 }
                 if on_cursor:
                     if sort_by in spans and sort_by not in kept:
@@ -618,7 +651,9 @@ def _listing_tui(
                     text = " matched on summary, repo or directory"
                 _addstr(screen, height - 2, 0, text, width, theme["summary"])
 
-            if sorted_rows:
+            if notice:
+                forms = [f" {notice} ", f" {notice.split(' · ')[0]} "]
+            elif sorted_rows:
                 at, total = cursor + 1, len(sorted_rows)
                 ref = _stable_ref(sorted_rows[cursor][0])
                 forms = [f" {at} of {total:,} sessions · v details ",
@@ -629,6 +664,9 @@ def _listing_tui(
                 if hidden_metric:
                     prefix = f" {at}/{total:,} · "
                     forms.insert(0, prefix + ui.trunc(hidden_metric, width - ui.cells(prefix) - 1))
+                if sorted_rows[cursor][0] in archived:
+                    forms[:0] = [f" {at}/{total:,} · archived · a restores ",
+                                 f" {at}/{total:,} · archived "]
             else:
                 forms = (
                     " no sessions match the filter · press / to edit, Esc to clear ",
@@ -667,6 +705,7 @@ def _listing_tui(
                         refind()
                 continue
             event = _mouse_event(screen, curses, key, last_click, pending)
+            notice = ""
             if key in (ord("q"), ord("Q")):
                 return None
             if key == 27 and event is None:
@@ -734,6 +773,30 @@ def _listing_tui(
                 sid = sorted_rows[cursor][0]
                 ui.toggle_pin(sid)
                 follow = sid
+            elif (key in (ord("a"), ord("A")) and sorted_rows
+                  or key in (ord("u"), ord("U")) and undo is not None):
+                # Archiving is a mark in cs's settings, never a change to the
+                # store. A view that re-reads drops or restores the row at
+                # once; one that does not (search, pins) dims it in place.
+                undoing = key in (ord("u"), ord("U"))
+                # An undo is the same session coming back: it keeps its #N
+                # rather than taking the next free one.
+                row, number = undo if undoing else (sorted_rows[cursor],
+                                                    numbers.get(sorted_rows[cursor][0]))
+                notice = _toggle_archive(row)
+                if undoing:
+                    undo, notice = None, f"{notice} · undone"
+                else:
+                    undo, notice = (row, number), f"{notice} · u undo"
+                if reload is not None:
+                    rows, title, numbers, _here = _reread_listing(
+                        reload, rows, title, numbers, state, None)
+                    if undoing and number and row[0] in numbers:
+                        numbers[row[0]] = number
+                        _save_index({n: sid for sid, n in numbers.items()})
+                    if query:
+                        refind()
+                follow = row[0] if undoing or reload is None else None
             elif key in (curses.KEY_LEFT, curses.KEY_RIGHT):
                 # Arrows sort on press, which leaves Enter free to act on the row.
                 step = -1 if key == curses.KEY_LEFT else 1
@@ -804,8 +867,14 @@ def cmd_recent(
             conn.close()
         # Filter before counting, or the header promises rows the listing
         # then declines to show. The renderers filter too, a no-op from here.
-        found = _with_assets(_visible(found, show_all))
-        return found, f"Sessions · {_window_label(days)} · {mode} · {len(found)} total"
+        found = _visible(found, show_all)
+        # Recent is the working view, so archived sessions leave it; All
+        # keeps every session and marks the archived ones.
+        archived = set() if show_all else _archived(found)
+        found = _with_assets([row for row in found if row[0] not in archived])
+        hidden = f" · {len(archived)} archived" if archived else ""
+        return found, (f"Sessions · {_window_label(days)} · {mode} · "
+                       f"{len(found)} total{hidden}")
 
     rows, title = read()
     if sort_by is None and sys.stdin.isatty() and sys.stdout.isatty():

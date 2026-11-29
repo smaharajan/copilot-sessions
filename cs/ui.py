@@ -362,6 +362,35 @@ def toggle_pin(session_id: str) -> bool:
     return True
 
 
+def archived_map() -> dict[str, str]:
+    """Archived session id → its Last Active when it was archived."""
+    raw = _load_settings().get("archived")
+    if not isinstance(raw, dict):
+        return {}
+    return {sid: at for sid, at in raw.items()
+            if isinstance(sid, str) and sid and isinstance(at, str)}
+
+
+def archive_sessions(marks: dict[str, str]) -> bool:
+    """Archive sessions as of the Last Active given for each. Idempotent."""
+    settings = _load_settings()
+    settings["archived"] = {**archived_map(), **marks}
+    return _save_settings(settings)
+
+
+def unarchive_sessions(ids=None) -> bool:
+    """Restore the given sessions, or every archived one when ids is None."""
+    settings = _load_settings()
+    gone = set(ids or ())
+    kept = {} if ids is None else {
+        sid: at for sid, at in archived_map().items() if sid not in gone}
+    if kept:
+        settings["archived"] = kept
+    else:
+        settings.pop("archived", None)
+    return _save_settings(settings)
+
+
 def _annotations_map(settings: dict | None = None) -> dict:
     raw = (settings if settings is not None else _load_settings()).get("annotations")
     return raw if isinstance(raw, dict) else {}
@@ -1346,6 +1375,7 @@ _MENU_GLYPHS: dict[str, tuple[str, str]] = {
     # Every Copilot CLI running now.
     "live": ("📡", "l"),
     "all": ("📚", "="),
+    "archive": ("📁", "["),
     "search": ("🔍", "/"),
     "repos": ("📦", "#"),
     "stats": ("📊", "%"),

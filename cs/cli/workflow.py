@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+import shutil
+import sqlite3
 import sys
+from datetime import date
+from pathlib import Path
 
 from .. import (
+    archive,
     db,
     redact,
     ui,
 )
 from ._common import (
     _HOME_ACTIVE,
+    _archived,
     _capture,
     _literal_ref,
+    _note,
     _page,
     _resolve_ref,
+    _stable_ref,
     _visible,
     _with_assets,
 )
@@ -97,6 +105,138 @@ def cmd_pins() -> bool:
     _render_listing(rows, title, show_all=True)
     if omitted:
         print(f"  {ui.DIM}Hidden pins{omitted}{ui.RST}\n")
+    return False
+
+
+def _sessions(count: int) -> str:
+    return f"{count:,} session{'' if count == 1 else 's'}"
+
+
+def _all_rows() -> list[tuple]:
+    conn = db.connect()
+    try:
+        return db.recent_sessions(conn, 0)
+    finally:
+        conn.close()
+
+
+def cmd_archive(refs: list[str]) -> None:
+    """Archive sessions by reference. Only cs's settings change."""
+    ids = list(dict.fromkeys(_require_session(ref) for ref in refs))
+    conn = db.connect()
+    try:
+        rows = db.sessions_by_id(conn, ids)
+    finally:
+        conn.close()
+    if not ui.archive_sessions({sid: rows[sid][1] or "" for sid in ids}):
+        print("error: could not write settings", file=sys.stderr)
+        sys.exit(1)
+    width = min(shutil.get_terminal_size().columns, 96)
+    print(f"  Archived {_sessions(len(ids))}.")
+    _note("Hidden from Recent, Home and cs next. Still in 'cs all', search and "
+          "reports, and back by itself when you work in it again.", width)
+    for sid in ids:
+        ref = _stable_ref(sid)
+        if ref:
+            print(f"  {ui.DIM}restore: cs unarchive {ref}{ui.RST}")
+
+
+def _older_than(before: str, rows: list[tuple] | None = None) -> list[tuple]:
+    """Finished sessions last active before `before`, excluding pins and running ones."""
+    rows = _visible(_all_rows(), True) if rows is None else rows
+    skip = ({sid for sid, _pid in db.running_sessions()}
+            | set(ui.pinned_ids()) | _archived(rows))
+    return [r for r in rows if r[0] not in skip and r[1] and r[1][:10] < before]
+
+
+def _cutoff_label(before: str) -> str:
+    day = date.fromisoformat(before)
+    return f"last active before {day.day} {day:%b %Y}"
+
+
+def cmd_archive_older(window: str, apply: bool) -> int:
+    """Preview, or with `apply` archive, sessions idle for longer than `window`."""
+    try:
+        before = archive.cutoff(window.lower())
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    rows = _older_than(before)
+    label = _cutoff_label(before)
+    if not apply:
+        globals()["_render_listing"](
+            _with_assets(rows), f"Archive preview · {_sessions(len(rows))} {label}",
+            show_all=True)
+        if rows:
+            print(f"  Nothing has changed. Run again with --yes to archive "
+                  f"{'it' if len(rows) == 1 else 'them'}.\n")
+        return 0
+    if rows and not ui.archive_sessions({r[0]: r[1] for r in rows}):
+        print("error: could not write settings", file=sys.stderr)
+        return 1
+    print(f"  Archived {_sessions(len(rows))} {label}.")
+    if rows:
+        print(f"  {ui.DIM}Browse them with 'cs archived'; 'cs unarchive --all' "
+              f"brings every archived session back.{ui.RST}")
+    return 0
+
+
+def cmd_unarchive(refs: list[str], everything: bool = False) -> None:
+    marks = ui.archived_map()
+    if everything:
+        ids = list(_archived(_all_rows()))
+    else:
+        ids = list(dict.fromkeys(_resolve_ref(ref) for ref in refs))
+        for sid in ids:
+            if sid not in marks:
+                _require_session(_literal_ref(sid))
+    if not ui.unarchive_sessions(None if everything else ids):
+        print("error: could not write settings", file=sys.stderr)
+        sys.exit(1)
+    restored = len(ids) if everything else sum(sid in marks for sid in ids)
+    print(f"  Restored {_sessions(restored)}.")
+
+
+def _archived_rows() -> list[tuple]:
+    rows = _all_rows()
+    marked = _archived(rows)
+    return _with_assets(_visible([r for r in rows if r[0] in marked], True))
+
+
+def cmd_archived(output: Path | None = None) -> int | bool:
+    """Browse archived sessions, or save them to a new ZIP with `output`."""
+    if output is not None:
+        try:
+            target, count = archive.write([r[0] for r in _archived_rows()], output)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"error: {redact.one_line(redact.redact(str(exc)))}", file=sys.stderr)
+            return 1
+        if count:
+            print(f"  Saved {_sessions(count)} to "
+                  f"{redact.one_line(redact.redact(str(target)))}")
+        else:
+            print("  No archived sessions to save.")
+        return 0
+
+    def read() -> tuple[list[tuple], str]:
+        found = _archived_rows()
+        return found, f"Archived · {_sessions(len(found))} · a restores"
+
+    rows, title = read()
+    if not rows:
+        text = ("\n  No archived sessions. Press a on a row in any listing, or "
+                "run 'cs archive --older-than 6m'.\n\n")
+        if _HOME_ACTIVE:
+            return _page(text)
+        print(text, end="")
+        return False
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        return globals()["_interactive_listing"](rows, title, show_all=True, reload=read)
+    globals()["_render_listing"](rows, title.removesuffix(" · a restores"), show_all=True)
+    _note("cs unarchive <ref> restores one · cs unarchive --all restores all · "
+          "cs archived --zip <file> saves a copy",
+          min(shutil.get_terminal_size().columns, 96))
+    print()
     return False
 
 

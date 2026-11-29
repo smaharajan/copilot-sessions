@@ -1,0 +1,106 @@
+"""Archive windows, and a ZIP backup of archived conversations.
+
+Archiving itself is a mark in cs's settings (see `ui.archive_sessions`); the
+store is never written. The ZIP is a portable copy, not a move.
+"""
+
+from __future__ import annotations
+
+import calendar
+import json
+import os
+import re
+import sqlite3
+import tempfile
+from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from . import db, events, export, redact
+
+PRESETS = (("1y", "1 year"), ("6m", "6 months"), ("3m", "3 months"), ("30d", "30 days"))
+
+
+def cutoff(keep: str, today: date | None = None) -> str:
+    """First UTC date to keep, clamped at the end of shorter months."""
+    if not re.fullmatch(r"[1-9][0-9]{0,6}[dmy]", keep):
+        raise ValueError("--older-than expects a window like 30d, 3m, 6m, or 1y")
+    today = today or datetime.now(timezone.utc).date()
+    amount, unit = int(keep[:-1]), keep[-1]
+    try:
+        if unit == "d":
+            return (today - timedelta(days=amount)).isoformat()
+        months = amount * 12 if unit == "y" else amount
+        year, month = divmod(today.year * 12 + today.month - 1 - months, 12)
+        day = min(today.day, calendar.monthrange(year, month + 1)[1])
+        return date(year, month + 1, day).isoformat()
+    except (OverflowError, ValueError) as exc:
+        raise ValueError("--older-than window is too large") from exc
+
+
+def _text(value) -> str:
+    return redact.one_line(redact.redact(str(value))) if value is not None else ""
+
+
+def _markdown(conn: sqlite3.Connection, row: tuple) -> str:
+    sid, active, summary, repo, cwd, expected_turns, nano = row
+    detail = db.session_detail(conn, sid)
+    if detail is None:
+        path = db.log_session_path(sid)
+        if path is None:
+            raise OSError("a session log disappeared during export")
+        before = path.stat()
+        turns = events.log_transcript(sid, path)
+        after = path.stat()
+        if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+            raise OSError("a session log changed during export")
+        if len(turns) != expected_turns:
+            raise OSError("could not read all turns from a session log")
+        detail = summary, repo, cwd, "", "", active
+    else:
+        turns = db.session_transcript(conn, sid)
+        detail = (*detail[:5], active)
+    return export.transcript_markdown(
+        tuple(_text(value) for value in detail), _text(sid),
+        [(_text(index), prompt, reply, _text(stamp)) for index, prompt, reply, stamp in turns],
+        nano,
+    )
+
+
+def write(ids: list[str], output: Path) -> tuple[Path, int]:
+    """Write the given sessions to a complete ZIP, then publish it at an unused path."""
+    output = output.expanduser()
+    target = output.parent.resolve() / output.name
+    if target.is_relative_to(db.default_db_path().parent.resolve()):
+        raise ValueError("choose an archive destination outside COPILOT_HOME")
+    if target.exists() or target.is_symlink():
+        raise FileExistsError("the archive destination already exists")
+    with closing(db.connect(fatal=False)) as conn:
+        conn.execute("BEGIN")
+        found = db.sessions_by_id(conn, ids)
+        rows = [found[sid] for sid in ids if sid in found]
+        if not rows:
+            return target, 0
+        fd, name = tempfile.mkstemp(prefix=".cs-archive-", dir=target.parent)
+        partial = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                with ZipFile(handle, "w", compression=ZIP_DEFLATED) as package:
+                    entries = []
+                    for index, row in enumerate(rows, 1):
+                        member = f"sessions/{index:06d}.md"
+                        package.writestr(member, _markdown(conn, row))
+                        entries.append({"file": member, "id": _text(row[0]),
+                                        "last_active": row[1], "summary": _text(row[2])})
+                    package.writestr("manifest.json", json.dumps({
+                        "sessions": entries,
+                    }, ensure_ascii=False, indent=2) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            # Unlike a rename, a hard link fails if another process has
+            # already put a file at the destination.
+            os.link(partial, target)
+        finally:
+            partial.unlink(missing_ok=True)
+    return target, len(rows)

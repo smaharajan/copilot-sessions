@@ -6,9 +6,11 @@ import sqlite3
 import sys
 import threading
 import time
+from pathlib import Path
 
 from .. import (
     __version__,
+    archive,
     db,
     mcp,
     ui,
@@ -17,6 +19,7 @@ from ._common import (
     _PERIODS,
     _REFRESH_SECONDS,
     _addstr,
+    _archived,
     _capture,
     _curses_wrapper,
     _disable_mouse,
@@ -27,6 +30,7 @@ from ._common import (
     _prompt,
     _visible,
     _window_label,
+    _with_assets,
 )
 from .day import cmd_day
 from .evidence import _clean, cmd_failures, cmd_subagents, cmd_switches
@@ -39,7 +43,7 @@ from .inventory import (
     cmd_instructions,
     cmd_mcp,
 )
-from .listing import cmd_recent, cmd_search
+from .listing import _interactive_listing, cmd_recent, cmd_search
 from .live import cmd_live
 from .ops import WATCH_SECONDS, _live_lines, _watch_read, schema_notice
 from .reports import (
@@ -49,7 +53,17 @@ from .reports import (
     cmd_stats,
 )
 from .resume import _resume_from_listing
-from .workflow import cmd_pins
+from .today import _pick
+from .workflow import (
+    _all_rows,
+    _archived_rows,
+    _cutoff_label,
+    _older_than,
+    _sessions,
+    cmd_archived,
+    cmd_pins,
+    cmd_unarchive,
+)
 
 
 def _home_items(period: int = 30,
@@ -93,6 +107,8 @@ def _home_items(period: int = 30,
         (ui.menu_icon("all"), "All sessions",
          "every session ever recorded · scroll to browse",
          lambda: cmd_recent(0, show_all=True), ""),
+        (ui.menu_icon("archive"), "Archive",
+         "hide finished sessions · browse and restore them", cmd_archive_menu, ""),
         (ui.menu_icon("search"), "Search", "full text across every turn and checkpoint",
          cmd_search, "term"),
         # Saved searches stays `cs saved` and `cs search --save`; the row
@@ -176,6 +192,93 @@ def _home_items(period: int = 30,
          f"{len(ui.THEMES)} palettes · or press t",
          ui.next_theme, "theme"),
     ]
+
+
+def cmd_archive_menu() -> bool:
+    """Browse, archive by age, restore, or back up archived sessions."""
+    import curses
+    from datetime import datetime
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return bool(cmd_archived())
+
+    hint = " ↑↓ or 1-9 choose · ↵ select · Esc back "
+    icon = ui.menu_icon
+    try:
+        while True:
+            rows = _visible(_all_rows(), True)
+            stored = _archived_rows()
+            older = [(label, before, _older_than(before, rows))
+                     for label, before in ((label, archive.cutoff(key))
+                                           for key, label in archive.PRESETS)]
+            # ponytail: each preset re-filters the one read of the store.
+            options = [(f"{icon('archive')}  Browse archived", _sessions(len(stored)),
+                        "See what is archived; press a on a row to restore it"
+                        if stored else "Nothing archived yet · press a on any listing row",
+                        bool(stored))]
+            options += [(f"{icon('days')}  Archive idle over {label}", _sessions(len(found)),
+                         f"Hides sessions {_cutoff_label(before)} · skips running and "
+                         "pinned · you confirm first" if found
+                         else f"No sessions {_cutoff_label(before)}", bool(found))
+                        for label, before, found in older]
+            if stored:
+                options += [(f"{icon('recent')}  Restore all archived", _sessions(len(stored)),
+                             "Puts every archived session back in Recent", True),
+                            (f"{icon('repos')}  Save archived as a ZIP", "~/cs-archive-….zip",
+                             "Optional backup · masked Markdown transcripts and a manifest",
+                             True)]
+            live = len(rows) - len(_archived(rows))
+            subtitle = (f"{_sessions(live)} in view · {len(stored):,} archived · "
+                        "Copilot's store is never changed")
+            choice = _curses_wrapper(_pick, "Archive · hide finished sessions, delete nothing",
+                                     options, hint, subtitle)
+            if choice is None:
+                return True
+            if choice == 0:
+                return bool(cmd_archived())
+            if choice <= len(older):
+                label, before, found = older[choice - 1]
+                if not found:
+                    continue
+                question = f"Archive {_sessions(len(found))} {_cutoff_label(before)}?"
+                while True:
+                    answer = _curses_wrapper(_pick, question, [
+                        (f"{icon('archive')}  Archive them", _sessions(len(found)),
+                         "Undo any time: Archive → Restore, or cs unarchive", True),
+                        (f"{icon('search')}  Show them first", "",
+                         "Opens the list; q comes back here", True),
+                        ("←   Back", "", "Nothing changes", True)], hint,
+                        "Hidden from Recent, Home and cs next · still in All and search")
+                    if answer != 1:
+                        break
+                    _interactive_listing(_with_assets(found),
+                                         f"Archive preview · {_sessions(len(found))}",
+                                         show_all=True)
+                if answer == 0:
+                    # Exactly the sessions previewed, not a fresh read.
+                    if not ui.archive_sessions({r[0]: r[1] for r in found}):
+                        print("error: could not write settings", file=sys.stderr)
+                        return False
+                    print(f"  Archived {_sessions(len(found))} {_cutoff_label(before)}.")
+                    print(f"  {ui.DIM}Find them under Archive → Browse; Restore brings "
+                          f"them back.{ui.RST}")
+                    return False
+                continue
+            if choice == len(older) + 1:
+                answer = _curses_wrapper(_pick, f"Restore {_sessions(len(stored))}?", [
+                    (f"{icon('recent')}  Restore them", _sessions(len(stored)),
+                     "They return to Recent at once", True),
+                    ("←   Back", "", "Nothing changes", True)], hint)
+                if answer == 0:
+                    cmd_unarchive([], everything=True)
+                    return False
+                continue
+            stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+            print("Writing archive copy…", flush=True)
+            cmd_archived(Path.home() / f"cs-archive-{stamp}.zip")
+            return False
+    except curses.error:
+        return bool(cmd_archived())
 
 
 def _step_period(current: int, delta: int) -> int:
@@ -508,6 +611,8 @@ def _home_last() -> dict | None:
         rows = _visible(db.recent_sessions(conn, 30), False)
     finally:
         conn.close()
+    archived = _archived(rows)
+    rows = [row for row in rows if row[0] not in archived]
     if not rows:
         return None
     sid, last_active, summary, repo, *_rest = rows[0]
@@ -1537,6 +1642,13 @@ def cmd_help() -> None:
   {ui.BOLD}Find{ui.RST}
     cs recent [N|all]     Interactive sessions, last N days (default 7)
     cs all [N|all]        All sessions incl. quiet/automated (default: all time)
+    cs archive <ref...>   Hide finished sessions from Recent, Home and cs next
+                          {ui.DIM}Nothing is deleted: All, search, files, pins and reports
+                          still show them, and new activity brings one back.{ui.RST}
+    cs archive --older-than 6m [--yes]   Preview, then archive by age
+                          {ui.DIM}Skips running and pinned sessions. 30d, 3m, 6m or 1y.{ui.RST}
+    cs archived [--zip F] List archived sessions · --zip saves a masked copy
+    cs unarchive <ref...>|--all   Restore archived sessions
     cs search <words>     Full-text search, best match first
                           {ui.DIM}Searches names, summaries, repos, both sides of every turn and
                           session checkpoints. Supports AND / OR / NEAR and "phrases".{ui.RST}
@@ -1694,6 +1806,7 @@ def cmd_help() -> None:
       o      show: cost, files, turns    t      transcript: the conversation
       s      reverse the sort order     /      filter as you type
       p      pin / unpin the row        g/G    jump to first/last
+      a      archive / restore the row  u      undo the last archive
       Esc    clear filter, then quit    q      back to the menu, or quit
     Key hints shrink to fit a narrow window rather than being cut off, so
     the keys you cannot guess stay on screen.

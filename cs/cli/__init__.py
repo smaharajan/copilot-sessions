@@ -30,6 +30,7 @@ from pathlib import Path  # noqa: F401
 
 from .. import (  # noqa: F401
     __version__,
+    archive,
     context,
     db,
     events,
