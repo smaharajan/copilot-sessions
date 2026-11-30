@@ -30,6 +30,10 @@ from datetime import datetime, timezone
 
 from . import db, redact
 
+# Semgrep: the `nosemgrep` marks on SQL below silence SQLAlchemy raw-query rules.
+# This is sqlite3 over a read-only store; interpolated names are module-internal
+# (see db.optional) and every value is bound as a parameter.
+
 # What a rule costs the group it belongs to when it fires. Written down here
 # rather than tuned per rule: a score you cannot recompute in your head is a
 # score you have to take on faith.
@@ -172,6 +176,7 @@ def snapshot(conn: sqlite3.Connection, days: int) -> Snapshot:
             "summary": row[3] or "",
             "started": _local(row[4]),
         }
+        # nosemgrep: sqlalchemy-execute-raw-query
         for row in conn.execute(
             f"""SELECT id,
                        {db.optional(conn, 'sessions', 'repository', '', "''")},
@@ -188,6 +193,7 @@ def snapshot(conn: sqlite3.Connection, days: int) -> Snapshot:
 
     stamp = db.optional(conn, "turns", "timestamp", "", "''")
     turns = []
+    # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
     for session_id, index, prompt, reply_len, when in conn.execute(
         f"""SELECT session_id, turn_index,
                    substr(COALESCE(user_message, ''), 1, 2000),
@@ -235,6 +241,7 @@ def _work(conn: sqlite3.Connection, sessions: dict) -> dict[tuple[str, int], Wor
                      "finish_reason", "initiator", "turn_index", "model")
     }
     out: dict[tuple[str, int], Work] = defaultdict(Work)
+    # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
     for row in conn.execute(
         f"""SELECT session_id, COALESCE({columns['turn_index']}, 0),
                    COALESCE({columns['model']}, ''),

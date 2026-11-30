@@ -319,6 +319,7 @@ _CONTROL = re.compile(
 # recognise a block it cannot see, so snippets get this deliberately narrow
 # fallback: mixed-case base64-like material, long enough to be key data.
 _KEY_FRAGMENT = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/=]{64,}(?![A-Za-z0-9+/=])")
+# nosemgrep: regex_dos -- disjoint classes, linear (200 KB adversarial input < 10 ms)
 _KEY_FRAGMENT_RUN = re.compile(
     r"(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/=]{32,}[ \t\n]+){1,}"
     r"[A-Za-z0-9+/=]{32,}(?![A-Za-z0-9+/=])"

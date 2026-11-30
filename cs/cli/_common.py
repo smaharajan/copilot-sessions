@@ -1399,6 +1399,8 @@ def _less_wheel_lines(pager: str) -> bool:
         return _LESS_MOUSE[binary]
     supported = False
     try:
+        # argv list, no shell; $PAGER is the user's own setting
+        # nosemgrep: dangerous-subprocess-use-audit
         out = subprocess.run(
             [binary, "--version"], capture_output=True, text=True, timeout=2
         ).stdout
@@ -1482,6 +1484,8 @@ def _page(text: str, sort: dict | None = None) -> bool:
             # trade for a mouse-aware pager.
             command += ["--mouse", "--wheel-lines=3"]
     try:
+        # argv list, no shell; $PAGER is the user's own setting
+        # nosemgrep: dangerous-subprocess-use-audit, dangerous-subprocess-use-tainted-env-args
         subprocess.run(command, input=text, text=True, check=False)
     except (OSError, ValueError):
         print(text)

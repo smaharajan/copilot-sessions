@@ -16,6 +16,10 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+# Semgrep: the `nosemgrep` marks on SQL below silence SQLAlchemy raw-query rules.
+# This is sqlite3 over a read-only store; interpolated names are module-internal
+# (see db.optional) and every value is bound as a parameter.
+
 
 def default_db_path() -> Path:
     """Resolve the session store path, honouring COPILOT_HOME."""
@@ -538,6 +542,7 @@ def recent_sessions(conn: sqlite3.Connection, days: int) -> list[tuple]:
     """
     active = _last_active(conn)
     window = f"WHERE {active} >= datetime('now', ?)" if days > 0 else ""
+    # nosemgrep: sqlalchemy-execute-raw-query
     rows = conn.execute(
         f"""SELECT {_session_cols(conn)}, {_aiu_sub(conn)} AS nano_aiu
             FROM sessions s
@@ -698,6 +703,7 @@ def _fts_hits(
         snippets: dict[int, str] = {}
         rowids = [rowid for rowid, _ in best.values()]
         for chunk in _chunks(rowids):
+            # nosemgrep: sqlalchemy-execute-raw-query
             snippets.update(conn.execute(
                 f"""SELECT rowid, snippet(search_index, 0, '', '', '…', 12)
                     FROM search_index
@@ -750,6 +756,7 @@ def search(
     summary = optional(conn, "sessions", "summary", "s")
     if helper_matches:
         named += " OR " + " OR ".join(f"{summary} LIKE ?" for _ in helper_matches)
+    # nosemgrep: sqlalchemy-execute-raw-query
     meta = conn.execute(
         f"""SELECT {_session_cols(conn)}, {_aiu_sub(conn)} AS nano_aiu
             FROM sessions s
@@ -767,6 +774,7 @@ def search(
     known_ids = {row[0] for row in meta}
     extra = [sid for sid in by_name if sid not in known_ids]
     for chunk in _chunks(extra):
+        # nosemgrep: sqlalchemy-execute-raw-query
         meta.extend(conn.execute(
             f"""SELECT {_session_cols(conn)}, {_aiu_sub(conn)} AS nano_aiu
                 FROM sessions s WHERE s.id IN ({','.join('?' * len(chunk))})""",
@@ -811,6 +819,7 @@ def search(
     known = {row[0]: row for row in meta}
     missing = [sid for sid in ordered if sid not in known]
     for chunk in _chunks(missing):
+        # nosemgrep: sqlalchemy-execute-raw-query
         for row in _given_names(conn.execute(
             f"""SELECT {_session_cols(conn)}, {_aiu_sub(conn)} AS nano_aiu
                 FROM sessions s WHERE s.id IN ({','.join('?' * len(chunk))})""",
@@ -826,6 +835,7 @@ def search(
 def session_detail(conn: sqlite3.Connection, session_id: str) -> tuple | None:
     # An absent column reads as '-', the same as a column the store has but
     # never filled in: either way the answer is "not recorded".
+    # nosemgrep: sqlalchemy-execute-raw-query
     row = conn.execute(
         f"""SELECT COALESCE({optional(conn, 'sessions', 'summary')}, '(no summary)'),
                   COALESCE({optional(conn, 'sessions', 'repository')}, '-'),
@@ -868,6 +878,7 @@ def session_transcript(conn: sqlite3.Connection, session_id: str) -> list[tuple]
     Unlike :func:`session_turns`, nothing is truncated — this is what backs
     ``cs read``.
     """
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT turn_index,
                   COALESCE(user_message, ''),
@@ -964,6 +975,7 @@ def session_files(conn: sqlite3.Connection, session_id: str) -> list[tuple]:
     if not _has_files(conn):
         return []
     tool = optional(conn, "session_files", "tool_name")
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT file_path, COALESCE({tool}, '')
            FROM session_files WHERE session_id = ?
@@ -990,6 +1002,7 @@ def sessions_for_file(
         like = f"%{like}%"
     elif not like.startswith(("%", "/")):
         like = f"%{like}"
+    # nosemgrep: sqlalchemy-execute-raw-query
     matches = conn.execute(
         f"""SELECT f.session_id, f.file_path,
                    COALESCE({optional(conn, 'session_files', 'tool_name', 'f')}, '')
@@ -1014,6 +1027,7 @@ def sessions_for_file(
     placeholders = ",".join("?" * len(ordered))
     found = {
         row[0]: row
+        # nosemgrep: sqlalchemy-execute-raw-query
         for row in conn.execute(
             f"""SELECT {_session_cols(conn)}, {_aiu_sub(conn)} AS nano_aiu
                 FROM sessions s WHERE s.id IN ({placeholders})""",
@@ -1030,6 +1044,7 @@ def sessions_by_id(conn: sqlite3.Connection, ids: list[str]) -> dict[str, tuple]
     found: dict[str, tuple] = {}
     for chunk in _chunks(list(ids)):
         marks = ",".join("?" * len(chunk))
+        # nosemgrep: sqlalchemy-execute-raw-query
         for row in conn.execute(
             f"""SELECT {_session_cols(conn)}, {_aiu_sub(conn)} AS nano_aiu
                 FROM sessions s WHERE s.id IN ({marks})""",
@@ -1051,6 +1066,7 @@ def last_asks(conn: sqlite3.Connection, ids: list[str]) -> dict[str, str]:
     found: dict[str, str] = {}
     for chunk in _chunks(list(ids)):
         marks = ",".join("?" * len(chunk))
+        # nosemgrep: sqlalchemy-execute-raw-query
         for sid, text in conn.execute(
             f"""SELECT session_id, user_message FROM turns
                 WHERE session_id IN ({marks}) AND COALESCE(user_message, '') <> ''
@@ -1064,6 +1080,7 @@ def last_asks(conn: sqlite3.Connection, ids: list[str]) -> dict[str, str]:
 def repos(conn: sqlite3.Connection, limit: int = 40) -> list[tuple]:
     # GROUP BY 1 rather than by name, so a store with no repository column
     # collapses into the single '(none)' row instead of failing to group.
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT COALESCE({optional(conn, 'sessions', 'repository', 's')}, '(none)') AS repo,
                   COUNT(*) AS sessions,
@@ -1107,6 +1124,7 @@ def session_places(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
     repo = optional(conn, "sessions", "repository", default="''")
     return {
         row[0]: (row[1], row[2])
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         for row in conn.execute(
             f"""SELECT id, COALESCE(cwd, ''), COALESCE({repo}, '')
                 FROM sessions"""
@@ -1196,6 +1214,7 @@ def stats(conn: sqlite3.Connection) -> dict:
 def _has_columns(conn: sqlite3.Connection, table: str, *columns: str) -> bool:
     """Whether a table carries these columns — older stores predate some."""
     try:
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         present = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
     except sqlite3.DatabaseError:
         return False
@@ -1262,6 +1281,7 @@ def work_split(conn: sqlite3.Connection, days: int) -> dict:
     if not usage_is_windowable(conn):
         return {}
     where, window = _usage_window(conn, days)
+    # nosemgrep: sqlalchemy-execute-raw-query
     rows = conn.execute(
         f"""SELECT COALESCE(initiator, 'unknown'), COUNT(*),
                    COALESCE(SUM(total_nano_aiu), 0),
@@ -1271,6 +1291,7 @@ def work_split(conn: sqlite3.Connection, days: int) -> dict:
             GROUP BY 1 ORDER BY 3 DESC""",
         window,
     ).fetchall()
+    # nosemgrep: sqlalchemy-execute-raw-query
     top = conn.execute(
         f"""SELECT u.session_id,
                    COALESCE(NULLIF(s.summary, ''), '(untitled)'),
@@ -1285,6 +1306,7 @@ def work_split(conn: sqlite3.Connection, days: int) -> dict:
             ORDER BY delegated DESC LIMIT 8""",
         window,
     ).fetchall()
+    # nosemgrep: sqlalchemy-execute-raw-query
     totals = conn.execute(
         f"""SELECT COUNT(DISTINCT session_id),
                    COUNT(DISTINCT CASE WHEN initiator = 'sub-agent' THEN agent_id END)
@@ -1448,6 +1470,7 @@ def sessions_for_asset(
         return []
     ids = list(seen)[: limit * 4]
     placeholders = ",".join("?" * len(ids))
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT id, COALESCE(NULLIF(summary,''), '(untitled)'),
                    substr(MAX(created_at, updated_at), 1, 16) AS last_active
@@ -1532,6 +1555,7 @@ def assets_by_session(
     args = [f"%{word}%" for word in keywords for _ in range(2)]
     known = {name.lower() for name in names}
     seen: dict[str, set[str]] = defaultdict(set)
+    # nosemgrep: sqlalchemy-execute-raw-query
     for session_id, text in conn.execute(
         f"""SELECT session_id,
                    COALESCE(user_message, '') || ' ' || COALESCE(assistant_response, '')
@@ -1575,6 +1599,7 @@ def assets_used(
         # reading a single turn.
         for loaded in _skills_invoked_map(conn).values():
             found |= loaded & known
+    # nosemgrep: sqlalchemy-execute-raw-query
     for (text,) in conn.execute(
         f"""SELECT COALESCE(user_message, '') || ' ' || COALESCE(assistant_response, '')
             FROM turns WHERE {clause}""",
@@ -1755,6 +1780,7 @@ def subagent_detail(conn: sqlite3.Connection, session_id: str) -> list[tuple]:
     nano = optional(conn, "assistant_usage_events", "total_nano_aiu")
     duration = optional(conn, "assistant_usage_events", "duration_ms")
     turn = optional(conn, "assistant_usage_events", "turn_index", default="NULL")
+    # nosemgrep: sqlalchemy-execute-raw-query
     rows = conn.execute(
         f"""SELECT agent_id, model, COUNT(*), SUM({nano}), SUM({duration}),
                    MIN({turn}), MAX({turn})
@@ -1930,6 +1956,7 @@ def sessions_referencing(conn: sqlite3.Connection, name: str) -> int:
         ["user_message LIKE ? OR assistant_response LIKE ?"] * len(patterns)
     )
     args = [pattern for pattern in patterns for _ in range(2)]
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"SELECT COUNT(DISTINCT session_id) FROM turns WHERE {clause}", args
     ).fetchone()[0]
@@ -2015,6 +2042,7 @@ def efficiency(conn: sqlite3.Connection, days: int) -> dict:
 
     if _has_columns(conn, "assistant_usage_events",
                     "input_tokens", "cache_read_tokens"):
+        # nosemgrep: sqlalchemy-execute-raw-query
         fresh, read, written, output, reasoning = conn.execute(
             f"""SELECT COALESCE(SUM(input_tokens), 0),
                        COALESCE(SUM(cache_read_tokens), 0),
@@ -2035,6 +2063,7 @@ def efficiency(conn: sqlite3.Connection, days: int) -> dict:
         }
 
     if _has_columns(conn, "assistant_usage_events", "request_multiplier"):
+        # nosemgrep: sqlalchemy-execute-raw-query
         out["multipliers"] = conn.execute(
             f"""SELECT COALESCE(request_multiplier, 1),
                        COUNT(*),
@@ -2047,6 +2076,7 @@ def efficiency(conn: sqlite3.Connection, days: int) -> dict:
     if _has_columns(conn, "assistant_usage_events", "time_to_first_token_ms"):
         ttft = [
             value
+            # nosemgrep: sqlalchemy-execute-raw-query
             for (value,) in conn.execute(
                 f"""SELECT time_to_first_token_ms FROM assistant_usage_events
                     {where}{' AND' if where else 'WHERE'} time_to_first_token_ms > 0""",
@@ -2060,6 +2090,7 @@ def efficiency(conn: sqlite3.Connection, days: int) -> dict:
         }
 
     if _has_columns(conn, "assistant_usage_events", "reasoning_effort"):
+        # nosemgrep: sqlalchemy-execute-raw-query
         out["effort"] = conn.execute(
             f"""SELECT COALESCE(NULLIF(reasoning_effort, ''), '(default)'), COUNT(*)
                 FROM assistant_usage_events {where}
@@ -2068,6 +2099,7 @@ def efficiency(conn: sqlite3.Connection, days: int) -> dict:
         ).fetchall()
 
     if _has_columns(conn, "assistant_usage_events", "finish_reason"):
+        # nosemgrep: sqlalchemy-execute-raw-query
         out["finish"] = conn.execute(
             f"""SELECT COALESCE(NULLIF(finish_reason, ''), '(none)'), COUNT(*)
                 FROM assistant_usage_events {where}
@@ -2077,6 +2109,7 @@ def efficiency(conn: sqlite3.Connection, days: int) -> dict:
 
     if _has_columns(conn, "assistant_usage_events", "model", "cache_read_tokens",
                     "input_tokens", "time_to_first_token_ms"):
+        # nosemgrep: sqlalchemy-execute-raw-query
         out["by_model"] = conn.execute(
             f"""SELECT model,
                        COUNT(*),
@@ -2101,6 +2134,7 @@ def cost_totals(conn: sqlite3.Connection, days: int) -> dict:
         conn, "assistant_usage_events", "input_tokens", "duration_ms", "finish_reason"
     ):
         # Spend is still knowable without the token detail.
+        # nosemgrep: sqlalchemy-execute-raw-query
         row = conn.execute(
             f"""SELECT COALESCE(SUM(total_nano_aiu), 0), COUNT(*),
                        COUNT(DISTINCT session_id)
@@ -2112,6 +2146,7 @@ def cost_totals(conn: sqlite3.Connection, days: int) -> dict:
             "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
             "reasoning_tokens": 0, "duration_ms": 0,
         }
+    # nosemgrep: sqlalchemy-execute-raw-query
     row = conn.execute(
         f"""SELECT COALESCE(SUM(total_nano_aiu), 0),
                    COUNT(*),
@@ -2141,6 +2176,7 @@ def cost_by_model(conn: sqlite3.Connection, days: int) -> list[tuple]:
     ):
         return [
             (model, calls, nano, None, None)
+            # nosemgrep: sqlalchemy-execute-raw-query
             for model, calls, nano in conn.execute(
                 f"""SELECT model, COUNT(*), COALESCE(SUM(total_nano_aiu), 0) AS nano
                     FROM assistant_usage_events {where}
@@ -2148,6 +2184,7 @@ def cost_by_model(conn: sqlite3.Connection, days: int) -> list[tuple]:
                 args,
             )
         ]
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT model,
                    COUNT(*) AS calls,
@@ -2165,6 +2202,7 @@ def cost_by_repo(conn: sqlite3.Connection, days: int, limit: int = 10) -> list[t
     if not _has_usage(conn):
         return []
     where, args = _usage_window(conn, days)
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT COALESCE(NULLIF({optional(conn, 'sessions', 'repository', 's', "''")}, ''),
                             NULLIF({optional(conn, 'sessions', 'cwd', 's', "''")}, ''),
@@ -2185,6 +2223,7 @@ def cost_by_day(conn: sqlite3.Connection, days: int) -> list[tuple]:
     if not _has_usage(conn) or not usage_is_windowable(conn):
         return []  # no timestamps, no per-day series
     where, args = _usage_window(conn, days)
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT substr(created_at, 1, 10) AS day,
                    COALESCE(SUM(total_nano_aiu), 0) AS nano_aiu,
@@ -2253,6 +2292,7 @@ def cost_top_sessions(conn: sqlite3.Connection, days: int, limit: int = 5) -> li
     if not _has_usage(conn):
         return []
     where, args = _usage_window(conn, days)
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT u.session_id,
                    COALESCE(NULLIF(s.summary, ''), '(untitled)'),
@@ -2311,6 +2351,7 @@ def impact(conn: sqlite3.Connection, days: int | None = None) -> dict:
         f"WHERE session_id IN (SELECT id FROM sessions {scope})" if scope else ""
     )
     if _has_table(conn, "session_refs"):
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         for kind, total, unique in conn.execute(
             f"""SELECT ref_type, COUNT(*), COUNT(DISTINCT ref_value)
                 FROM session_refs {session_scope} GROUP BY ref_type"""
@@ -2351,6 +2392,7 @@ def impact(conn: sqlite3.Connection, days: int | None = None) -> dict:
             if detailed
             else "0, 0, 0, 0, 0, COALESCE(SUM(total_nano_aiu),0)"
         )
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         row = conn.execute(
             f"SELECT {columns} FROM assistant_usage_events {usage_scope}"
         ).fetchone()
@@ -2360,6 +2402,7 @@ def impact(conn: sqlite3.Connection, days: int | None = None) -> dict:
         ) = row
         out["model_hours"] = round(duration_ms / 3_600_000, 1)
         if has_delegation(conn):
+            # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
             extra = conn.execute(
                 f"""SELECT
                       SUM(CASE WHEN initiator='sub-agent' THEN 1 ELSE 0 END),
@@ -2377,6 +2420,7 @@ def top_repos_by_output(conn: sqlite3.Connection, limit: int = 5) -> list[tuple]
     """(repo, commits+PRs, sessions) — where the work actually landed."""
     if not _has_table(conn, "session_refs"):
         return []
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT COALESCE(NULLIF({optional(conn, 'sessions', 'repository', 's', "''")}, ''),
                            '(ad-hoc)') AS repo,
@@ -2402,6 +2446,7 @@ def activity(conn: sqlite3.Connection, days: int) -> list[int]:
     # The blank rows the CLI writes at launch made the strip hold a fifth
     # more sessions than the number printed beside it.
     counted = dict(
+        # nosemgrep: sqlalchemy-execute-raw-query
         conn.execute(
             f"""SELECT substr(s.created_at, 1, 10) AS day, COUNT(*)
                FROM sessions s
@@ -2453,6 +2498,7 @@ def timeline(conn: sqlite3.Connection, days: int) -> list[tuple]:
             args = (f"-{days} days",)
         return {
             day: value
+            # nosemgrep: sqlalchemy-execute-raw-query
             for day, value in conn.execute(
                 sql.format(where=where, table=table, stamp=stamp), args
             )
@@ -2515,6 +2561,7 @@ def turn_times(conn: sqlite3.Connection,
     stamped = _stamp_sql(stamp) if stamp != "''" else "''"
     for chunk in _chunks(list(session_ids)):
         marks = ",".join("?" * len(chunk))
+        # nosemgrep: sqlalchemy-execute-raw-query
         for sid, index, when in conn.execute(
             f"""SELECT session_id, turn_index, COALESCE({stamped}, '')
                 FROM turns WHERE session_id IN ({marks})
@@ -2543,6 +2590,7 @@ def last_calls(conn: sqlite3.Connection) -> dict[str, tuple]:
     created = optional(conn, "assistant_usage_events", "created_at", "u", "''")
     return {
         sid: (index, reason or "", name or "", _normalise_stamp(at))
+        # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
         for sid, index, reason, name, at in conn.execute(
             f"""SELECT u.session_id, {turn}, u.finish_reason, {model}, {created}
                 FROM assistant_usage_events u
@@ -2572,6 +2620,7 @@ def usage_stamps(conn: sqlite3.Connection,
     nano = optional(conn, "assistant_usage_events", "total_nano_aiu", default="0")
     for chunk in _chunks(list(session_ids)):
         marks = ",".join("?" * len(chunk))
+        # nosemgrep: sqlalchemy-execute-raw-query
         for sid, when, spent in conn.execute(
             f"""SELECT session_id, {_stamp_sql('created_at')}, COALESCE({nano}, 0)
                 FROM assistant_usage_events WHERE session_id IN ({marks})
@@ -2603,6 +2652,7 @@ def refs_by_session(conn: sqlite3.Connection,
     for chunk in batches:
         where = "" if chunk is None else (
             f"WHERE session_id IN ({','.join('?' * len(chunk))})")
+        # nosemgrep: sqlalchemy-execute-raw-query
         for sid, kind, count in conn.execute(query.format(where=where),
                                              chunk or ()):
             out.setdefault(sid, {"commit": 0, "pr": 0})
@@ -2639,6 +2689,7 @@ def spend_since(conn: sqlite3.Connection, since: str) -> int | None:
     if not _has_usage(conn) or not _has_columns(
             conn, "assistant_usage_events", "created_at"):
         return None
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT COALESCE(SUM(total_nano_aiu), 0) FROM assistant_usage_events
             WHERE {_stamp_sql('created_at')} >= ?""",
@@ -2681,6 +2732,7 @@ def day_usage(conn: sqlite3.Connection, since: str, until: str) -> list[tuple]:
                      "reasoning_tokens", "duration_ms", "time_to_first_token_ms"))
     model = _usage_optional(conn, "model", "''")
     initiator = _usage_optional(conn, "initiator", "''")
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT session_id, COALESCE({model}, ''), {columns},
                    COALESCE({initiator}, ''), {_stamp_sql('created_at')}
@@ -2699,6 +2751,7 @@ def day_turns(conn: sqlite3.Connection, since: str,
     """
     if not _has_columns(conn, "turns", "timestamp"):
         return []
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT session_id, {_stamp_sql('timestamp')} FROM turns
             WHERE {_between('timestamp')} ORDER BY timestamp""",
@@ -2718,6 +2771,7 @@ def day_files(conn: sqlite3.Connection, since: str,
         return None
     tool = optional(conn, "session_files", "tool_name", "f", "''")
     if _has_columns(conn, "session_files", "first_seen_at"):
+        # nosemgrep: sqlalchemy-execute-raw-query
         return conn.execute(
             f"""SELECT f.session_id, f.file_path, COALESCE({tool}, '')
                 FROM session_files f
@@ -2726,6 +2780,7 @@ def day_files(conn: sqlite3.Connection, since: str,
         ).fetchall()
     if (_has_columns(conn, "session_files", "turn_index")
             and _has_columns(conn, "turns", "timestamp")):
+        # nosemgrep: sqlalchemy-execute-raw-query
         return conn.execute(
             f"""SELECT f.session_id, f.file_path, COALESCE({tool}, '')
                 FROM session_files f
@@ -2746,6 +2801,7 @@ def day_refs(conn: sqlite3.Connection, since: str,
     if not _has_table(conn, "session_refs") or not _has_columns(
             conn, "session_refs", "created_at"):
         return None
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT session_id, ref_type, ref_value FROM session_refs
             WHERE {_between('created_at')} ORDER BY rowid""",
@@ -2755,6 +2811,7 @@ def day_refs(conn: sqlite3.Connection, since: str,
 
 def day_started(conn: sqlite3.Connection, since: str, until: str) -> set[str]:
     """The sessions created in the window."""
+    # nosemgrep: sqlalchemy-execute-raw-query
     return {sid for (sid,) in conn.execute(
         f"SELECT id FROM sessions WHERE {_between('created_at')}",
         (since, until))}
@@ -2769,6 +2826,7 @@ def spend_times(conn: sqlite3.Connection, since: str,
     """
     if not _has_usage(conn) or not usage_is_windowable(conn):
         return []
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT {_stamp_sql('created_at')}, COALESCE(total_nano_aiu, 0)
             FROM assistant_usage_events
@@ -2792,6 +2850,7 @@ def spend_windows(conn: sqlite3.Connection,
         f"COALESCE(SUM(CASE WHEN {stamp} >= ? AND {stamp} < ? "
         f"THEN total_nano_aiu END), 0)" for _ in windows)
     bounds = tuple(edge for window in windows for edge in window)
+    # nosemgrep: sqlalchemy-execute-raw-query
     row = conn.execute(
         f"""SELECT {sums} FROM assistant_usage_events
             WHERE {_between('created_at')}""",
@@ -2816,6 +2875,7 @@ def opening_prompts(conn: sqlite3.Connection, session_ids: list[str],
                                  AND COALESCE(f.user_message, '') <> '')"""
     for chunk in _chunks(list(session_ids)):
         marks = ",".join("?" * len(chunk))
+        # nosemgrep: sqlalchemy-execute-raw-query
         for sid, index, prompt in conn.execute(
             f"""SELECT session_id, turn_index, COALESCE(user_message, '')
                 FROM turns WHERE session_id IN ({marks})
@@ -2854,6 +2914,7 @@ def file_touches(conn: sqlite3.Connection, pattern: str,
         like = f"%{like}"
     tool = optional(conn, "session_files", "tool_name", "f")
     turn = optional(conn, "session_files", "turn_index", "f")
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT f.file_path, f.session_id, COALESCE({tool}, ''), {turn},
                    substr(MAX(s.created_at, s.updated_at), 1, 16)
@@ -2887,6 +2948,7 @@ def session_metrics(conn: sqlite3.Connection, session_id: str) -> dict:
     read = _usage_optional(conn, "cache_read_tokens")
     write = _usage_optional(conn, "cache_write_tokens")
     created = _usage_optional(conn, "created_at", "''")
+    # nosemgrep: sqlalchemy-execute-raw-query
     nano, calls, i, r, w, first, last = conn.execute(
         f"""SELECT COALESCE(SUM(total_nano_aiu), 0), COUNT(*),
                    COALESCE(SUM({fresh}), 0), COALESCE(SUM({read}), 0),
@@ -2950,6 +3012,7 @@ def turn_costs(conn: sqlite3.Connection, *, day: str | None = None,
         where.append("session_id = ?")
         args.append(session_id)
     clause = f"WHERE {' AND '.join(where)}" if where else ""
+    # nosemgrep: sqlalchemy-execute-raw-query
     rows = conn.execute(
         f"""SELECT session_id, {turn}, COALESCE(SUM(total_nano_aiu), 0),
                    GROUP_CONCAT(DISTINCT model), MAX({effort}),
@@ -2979,6 +3042,7 @@ def session_spend(conn: sqlite3.Connection, days: int) -> list[tuple[str, str, i
     day = f"substr(MAX({_stamp_sql('created_at')}), 1, 10)"
     having = (f"HAVING MAX({_stamp_sql('created_at')}) >= "
               f"strftime('%Y-%m-%dT%H:%M:%S', 'now', ?)") if days > 0 else ""
+    # nosemgrep: sqlalchemy-execute-raw-query
     return conn.execute(
         f"""SELECT session_id, {day}, COALESCE(SUM(total_nano_aiu), 0)
             FROM assistant_usage_events GROUP BY session_id {having}
@@ -3045,6 +3109,7 @@ def schema_drift(conn: sqlite3.Connection) -> dict:
             if not _has_table(conn, table):
                 out["missing_tables"].append(table)
                 continue
+            # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
             present = {row[1] for row in conn.execute(
                 f"PRAGMA table_info('{table}')")}
             gone = [column for column in columns if column not in present]
