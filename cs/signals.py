@@ -24,6 +24,10 @@ from . import db, redact
 # on its own. Steps per prompt is therefore a direct measure of how far the
 # session ran between check-ins — which is what YOLO mode actually changes.
 
+# Semgrep: the `nosemgrep` marks on SQL below silence SQLAlchemy raw-query rules.
+# This is sqlite3 over a read-only store; interpolated names are module-internal
+# (see db.optional) and every value is bound as a parameter.
+
 UNATTENDED_RATIO = 20.0   # agent steps per prompt; the 98th percentile
 UNATTENDED_STEPS = 40     # and enough of them to be a run, not a long answer
 
@@ -122,6 +126,7 @@ def autonomy(conn: sqlite3.Connection,
     recorded = recorded or {}
     evidence = _explicit(conn)
     steps = _steps(conn)
+    # nosemgrep: formatted-sql-query, sqlalchemy-execute-raw-query
     rows = conn.execute(
         f"""SELECT {_header(conn)}
            FROM sessions s"""
@@ -264,6 +269,7 @@ def handoffs(conn: sqlite3.Connection) -> list[dict]:
     if not ids:
         return []
     placeholders = ",".join("?" * len(ids))
+    # nosemgrep: sqlalchemy-execute-raw-query
     rows = conn.execute(
         f"""SELECT {_header(conn)}
             FROM sessions s WHERE s.id IN ({placeholders})
@@ -407,6 +413,7 @@ def chain(
 
     detail = {}
     placeholders = ",".join("?" * len(group))
+    # nosemgrep: sqlalchemy-execute-raw-query
     for row in conn.execute(
         f"""SELECT s.id, substr(s.created_at, 1, 16),
                    COALESCE({db.optional(conn, 'sessions', 'summary', 's', "''")}, ''),
@@ -496,6 +503,7 @@ def sensitive_files(
         sql += " WHERE " + " AND ".join(where)
 
     per: dict[str, dict] = {}
+    # nosemgrep: sqlalchemy-execute-raw-query
     for sid, path, tool in conn.execute(sql, params):
         kind = next((name for name, pattern in _SENSITIVE_FILES
                      if pattern.search(path or "")), None)
@@ -516,6 +524,7 @@ def sensitive_files(
     placeholders = ",".join("?" * len(per))
     meta = {
         row[0]: row[1:]
+        # nosemgrep: sqlalchemy-execute-raw-query
         for row in conn.execute(
             f"""SELECT id, substr(MAX(created_at, updated_at), 1, 16),
                        COALESCE({db.optional(conn, 'sessions', 'summary', '', "''")}, ''),
@@ -600,6 +609,7 @@ def _wrote_files(conn: sqlite3.Connection, session_ids: list[str]) -> set[str]:
     tool = db.optional(conn, "session_files", "tool_name")
     placeholders = ",".join("?" * len(session_ids))
     return {
+        # nosemgrep: sqlalchemy-execute-raw-query
         row[0] for row in conn.execute(
             f"""SELECT DISTINCT session_id FROM session_files
                 WHERE session_id IN ({placeholders})
@@ -669,6 +679,7 @@ def _checkpoint_text(
         (row[0], "\n".join(
             line for value in row[1:] if value for line in bullets(str(value))
         ))
+        # nosemgrep: sqlalchemy-execute-raw-query
         for row in conn.execute(sql, params)
     ]
 
@@ -721,6 +732,7 @@ def exposures(
                 if line:
                     entry.update(line=line, turn=where)
 
+    # nosemgrep: sqlalchemy-execute-raw-query
     for sid, turn_index, prompt, reply in conn.execute(
         sql + " ORDER BY t.turn_index", params
     ):
@@ -738,6 +750,7 @@ def exposures(
     placeholders = ",".join("?" * len(session_ids))
     meta = {
         row[0]: row[1:]
+        # nosemgrep: sqlalchemy-execute-raw-query
         for row in conn.execute(
             f"""SELECT id, substr(MAX(created_at, updated_at), 1, 16),
                        COALESCE({db.optional(conn, 'sessions', 'summary', '', "''")}, ''),
@@ -946,6 +959,7 @@ def destructive(
             params.extend(window)
 
     per: dict[tuple[str, str, str], dict] = {}
+    # nosemgrep: sqlalchemy-execute-raw-query
     for sid, turn_index, prompt, reply in conn.execute(
         sql + " ORDER BY t.turn_index", params
     ):
@@ -987,6 +1001,7 @@ def destructive(
     placeholders = ",".join("?" * len(session_ids))
     meta = {
         row[0]: row[1:]
+        # nosemgrep: sqlalchemy-execute-raw-query
         for row in conn.execute(
             f"""SELECT id, substr(MAX(created_at, updated_at), 1, 16),
                        COALESCE({db.optional(conn, 'sessions', 'summary', '', "''")}, '')

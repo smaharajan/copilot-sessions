@@ -60,6 +60,7 @@ def cmd_resume(ref: str) -> None:
         os.chdir(cwd)
     print(f"Resuming {redact.one_line(redact.redact(session_id))} …", flush=True)
     try:
+        # nosemgrep: dangerous-os-exec-audit -- argv list, no shell; resolved copilot binary
         os.execv(binary, ["copilot", "--resume", session_id])
     except OSError:
         print("error: could not start the 'copilot' CLI", file=sys.stderr)
@@ -85,6 +86,7 @@ def _resume_from_listing(ref: str) -> bool:
     binary, session_id, cwd = target
     print(f"Resuming {redact.one_line(redact.redact(session_id))} …", flush=True)
     try:
+        # nosemgrep: dangerous-subprocess-use-audit -- argv list, no shell; resolved copilot binary
         subprocess.run([binary, "--resume", session_id], cwd=cwd or None,
                        check=False)
     except KeyboardInterrupt:
