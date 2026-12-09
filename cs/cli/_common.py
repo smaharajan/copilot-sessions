@@ -122,7 +122,8 @@ def _is_hidden(summary: str, turns: int, nano_aiu: int,
                prefixes: list[str]) -> bool:
     """Whether a default listing should drop this row.
 
-    A session with no turns is almost always a launch that was closed
+    The no-turns-and-no-spend rule of `_never_used` (a name does not exempt a
+    session), plus the ignore file. A session with no turns is almost always a launch that was closed
     without an exchange — 251 of them in a 1,465-session store — and
     dropping those is what keeps a listing about work that happened.
 
@@ -142,10 +143,13 @@ def _is_hidden(summary: str, turns: int, nano_aiu: int,
 
 
 def _never_used(row: tuple) -> bool:
-    """No recorded turns or spend; a launch-time name is not activity.
+    """No recorded turns or spend; a name alone is not activity.
 
-    Resume still resolves hidden sessions by id. Spend keeps live sessions
-    visible before their first turn has been persisted.
+    A named session with neither is dropped from every listing, `cs all`
+    included, and from the landing-strip count (`db.stats`). Only spend keeps
+    a live session visible before its first turn has been persisted; a live
+    session with no spend yet is not distinguishable from an abandoned
+    launch. Resume still resolves hidden sessions by id.
     """
     # Indexed rather than unpacked: a listing row grew two trailing columns
     # (skills, agents) and this rule reads none of them.
@@ -225,7 +229,8 @@ def _with_assets(rows: list[tuple]) -> list[tuple]:
 
 
 def _visible(rows: list[tuple], show_all: bool) -> list[tuple]:
-    """`show_all` includes ignored sessions, but never unused launches.
+    """`show_all` includes ignored sessions, but never `_never_used` rows,
+    named or not: a session needs a turn or spend to be listed at all.
 
     A zero-turn session that has spent credits is not quiet: it is running,
     and it is carried by every listing. See `_is_hidden`."""

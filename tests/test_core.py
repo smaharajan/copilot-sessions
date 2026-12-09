@@ -2066,6 +2066,8 @@ class CSTest(StoreTest):
             conn.close()
         self.assertEqual(counted, len(listed))
         self.assertTrue(counted, "the fixture store should not be empty")
+        # A named session with no turns and no spend is in neither number.
+        self.assertNotIn("sess-empty", [r[0] for r in listed])
 
     def test_all_sessions_means_all_of_time_not_the_last_week(self):
         """`cs all` showed 173 of 858 sessions. "All" referred to the kinds

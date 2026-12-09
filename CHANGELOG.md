@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Listings show sessions with recorded work only.** A session needs at least
+  one turn or some AI spend to appear, including in `cs all`; a name alone no
+  longer counts, and a never-used launch is no longer labelled "(never used)".
+  A session still running shows as soon as it has spend. Resume by id is
+  unaffected.
+
 ### Fixed
 
 - **An idle store opens.** A store in WAL mode whose Copilot has exited (for
