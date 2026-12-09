@@ -708,6 +708,20 @@ class DayTest(StoreTest):
         # The fixture's recorded commit is a different one, so both count.
         self.assertEqual(shipped["commits"], 2)
 
+    def test_a_quiet_commit_git_also_found_is_not_counted_twice(self):
+        from cs import cli
+
+        git = [{"hash": "a" * 40, "at": 1, "subject": "quiet", "repository": "r",
+                "folders": {"/work/r"}}]
+        agent = [["s1", ""], ["s2", ""]]
+        shipped = cli._day_shipped_from(None, git, agent, {}, {"s1": "/work/r", "s2": "/tmp/x"})
+        # s1's quiet command is the commit git found; s2's ran where git cannot see.
+        self.assertEqual((shipped["commits"], shipped["unnamed_commits"]), (2, 1))
+        # A commit the agent named by hash is not spare, so the quiet one still counts.
+        agent = [["s1", "a" * 7], ["s1", ""]]
+        shipped = cli._day_shipped_from(None, git, agent, {}, {"s1": "/work/r"})
+        self.assertEqual((shipped["commits"], shipped["unnamed_commits"]), (2, 1))
+
     # ── The spend chart's scale ──────────────────────────────────────
 
     def test_the_spend_axis_runs_to_a_round_figure_and_says_its_unit(self):

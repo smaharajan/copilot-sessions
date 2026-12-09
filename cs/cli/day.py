@@ -484,7 +484,8 @@ def _day_data(offset: int = 0, memo: dict | None = None, tools: bool = True,
         reading["shipped"] = _day_shipped_from(
             shipped, _day_commits(folders, start, end, memo),
             (reading["tools"] or {}).get("commits", []),
-            {sid: entry["title"] for sid, entry in cards.items()})
+            {sid: entry["title"] for sid, entry in cards.items()},
+            {sid: rows[sid][4] for sid in cards if sid in rows and rows[sid][4]})
     else:
         # Whether there is a log to read at all — what decides if the page
         # holds a place for tool calls while it reads them.
@@ -553,14 +554,15 @@ def _day_commits(folders: list[str], start: datetime, end: datetime,
                                         "repository": _clean(os.path.basename(top))})
             cache[top] = ((start, end), time.monotonic(), commits)
         for commit in commits:
-            found.setdefault(commit["hash"], commit)
+            found.setdefault(commit["hash"], {**commit, "folders": set()})["folders"].add(folder)
     if not asked:
         return None
     return sorted(found.values(), key=lambda commit: -commit["at"])
 
 
 def _day_shipped_from(recorded: dict | None, git: list[dict] | None,
-                      agent: list[list[str]], titles: dict[str, str]) -> dict | None:
+                      agent: list[list[str]], titles: dict[str, str],
+                      session_folders: dict[str, str] | None = None) -> dict | None:
     """The day's commits, from every place that saw them, counted once.
 
     Copilot records a commit only when it notices one, so three places are
@@ -568,7 +570,9 @@ def _day_shipped_from(recorded: dict | None, git: list[dict] | None,
     `git commit` commands the agents ran that exited 0 — which is where a
     commit made in a scratch clone under /tmp shows up and nowhere else. A
     hash seen twice is one commit. A command whose output held no hash
-    counts once, and is said to be counted that way.
+    counts once, and is said to be counted that way — unless git, in that
+    session's folder, found a commit no hash accounts for: that is the quiet
+    commit itself, already counted from git.
     """
     if recorded is None and not git and not agent:
         return recorded
@@ -589,14 +593,27 @@ def _day_shipped_from(recorded: dict | None, git: list[dict] | None,
         if item["kind"] == "commit" and fresh(item["value"]):
             known.append(item["value"].lower())
             commits.append(item)
-    unnamed = 0
+    quiet: dict[str, int] = {}
     for sid, value in agent:
         if not value:
-            unnamed += 1
+            quiet[sid] = quiet.get(sid, 0) + 1
         elif fresh(value):
             known.append(value)
             commits.append({"id": sid, "kind": "commit", "value": value[:12],
                             "title": titles.get(sid, sid[:8])})
+    # A quiet `git commit -q` is also in git's log for its session's folder.
+    # Each git commit no hash names absorbs one such command, once.
+    named = [v.lower() for _sid, v in agent if v] + [
+        i["value"].lower() for i in items if i["kind"] == "commit"]
+    spare = [c for c in git or []
+             if not any(c["hash"].startswith(v[:7]) for v in named)]
+    unnamed = 0
+    for sid, count in quiet.items():
+        folder = (session_folders or {}).get(sid)
+        for commit in [c for c in spare if folder in c.get("folders", ())][:count]:
+            spare.remove(commit)
+            count -= 1
+        unnamed += count
     shipped["items"] = commits + [item for item in items if item["kind"] == "pr"]
     shipped["commits"] = len(commits) + unnamed
     shipped["unnamed_commits"] = unnamed

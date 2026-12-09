@@ -601,7 +601,10 @@ so it takes no lock); `events.window_counts` notes each `git commit` command
 an agent ran and keeps only its exit code and the short hashes from git's
 `[branch hash]` lines — never the rest of the output; and the store's refs
 add what Copilot recorded. `_day_shipped_from` merges them by hash prefix,
-and counts a clean exit with no hash once. The tool call's `success` flag is
+and counts a clean exit with no hash once — unless git, in that session's
+folder, found a commit no hash names, which is that same quiet commit and
+absorbs it. A quiet commit made where git cannot see (a scratch clone) still
+counts. The tool call's `success` flag is
 not used, because it is true for a command that ran and failed.
 
 **Tool calls are counted from the event log by timestamp.** A digest counts a
