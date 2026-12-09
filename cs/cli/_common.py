@@ -123,9 +123,9 @@ def _is_hidden(summary: str, turns: int, nano_aiu: int,
     """Whether a default listing should drop this row.
 
     The no-turns-and-no-spend rule of `_never_used` (a name does not exempt a
-    session), plus the ignore file. A session with no turns is almost always a launch that was closed
-    without an exchange — 251 of them in a 1,465-session store — and
-    dropping those is what keeps a listing about work that happened.
+    session), plus the ignore file. A session with no turns is almost always a
+    launch that was closed without an exchange — 251 of them in a 1,465-session
+    store — and dropping those is what keeps a listing about work that happened.
 
     Credits are the exception, because they are what a session that is
     *still running* looks like. Copilot records usage events as they are
