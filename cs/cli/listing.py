@@ -354,17 +354,29 @@ def _reread_listing(reload, rows: list[tuple], title: str,
     return fresh, fresh_title, numbers, here
 
 
-def _toggle_archive(row: tuple) -> str:
-    """Archive a listing row, or restore it if archived. Returns what happened."""
+def _toggle_archive(row: tuple, busy=None) -> str:
+    """Archive a listing row, or restore it if archived. Returns what happened.
+
+    `busy(text)` is called before a file move, which can copy gigabytes
+    across disks, so the screen can say so before it goes quiet.
+    """
     sid = row[0]
-    if sid in _archived([row]):
-        done = ui.unarchive_sessions([sid])
-        back, _left = archive.restore_files([sid])
-        text = "restored to Recent" + (" · files moved back" if back else "")
-    else:
-        done = ui.archive_sessions({sid: row[1] or ""})
-        text = "archived · still in All sessions and search"
-    return text if done else "could not write settings"
+    if sid not in _archived([row]):
+        if not ui.archive_sessions({sid: row[1] or ""}):
+            return "could not write settings"
+        return "archived · still in All sessions and search"
+    if not ui.unarchive_sessions([sid]):
+        return "could not write settings"
+    if sid not in ui.moved_map():
+        return "restored to Recent"
+    if busy:
+        busy("moving files back…")
+    back, left = archive.restore_files([sid])
+    if left:
+        # The reason leads: a narrow footer cuts the tail, not the why.
+        whys = "; ".join(redact.one_line(redact.redact(why)) for _sid, why in left)
+        return f"files not moved back: {whys} · restored to Recent"
+    return "restored to Recent · files moved back" if back else "restored to Recent"
 
 
 _LISTING_KEYS = frozenset("vVoOtTrRsSgGqQpPaA/")
@@ -654,7 +666,8 @@ def _listing_tui(
                 _addstr(screen, height - 2, 0, text, width, theme["summary"])
 
             if notice:
-                forms = [f" {notice} ", f" {notice.split(' · ')[0]} "]
+                # Cut rather than drop the tail: it may say why files stayed put.
+                forms = [f" {notice} ", f" {ui.trunc(notice, max(width - 2, 1))} "]
             elif sorted_rows:
                 at, total = cursor + 1, len(sorted_rows)
                 ref = _stable_ref(sorted_rows[cursor][0])
@@ -785,7 +798,11 @@ def _listing_tui(
                 # rather than taking the next free one.
                 row, number = undo if undoing else (sorted_rows[cursor],
                                                     numbers.get(sorted_rows[cursor][0]))
-                notice = _toggle_archive(row)
+                def busy(text, line=height - 1, width=width):
+                    _addstr(screen, line, 0, f" {text} ", width, theme["status"])
+                    screen.refresh()
+
+                notice = _toggle_archive(row, busy)
                 if undoing:
                     undo, notice = None, f"{notice} · undone"
                 else:

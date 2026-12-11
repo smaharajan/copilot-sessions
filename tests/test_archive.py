@@ -424,6 +424,23 @@ class ArchiveScreenTest(_ArchiveBase):
         self.assertTrue(any("archived" in text for text in listing.frames[0].values()))
         self.assertEqual(ui.archived_map(), {})
 
+    def test_a_restore_only_moves_files_after_settings_save_and_says_why_not(self):
+        from cs.cli.listing import _toggle_archive
+
+        row = ("sess-alpha", "2020-01-01")
+        ui.archive_sessions({"sess-alpha": "2020-01-01"})
+        ui.mark_moved({"sess-alpha": str(self.output.parent / "gone")})
+        with patch.object(ui, "unarchive_sessions", return_value=False), \
+                patch.object(archive, "restore_files") as restore:
+            self.assertEqual(_toggle_archive(row), "could not write settings")
+        restore.assert_not_called()
+
+        said = []
+        text = _toggle_archive(row, said.append)
+        self.assertEqual(said, ["moving files back…"])
+        self.assertTrue(text.startswith("files not moved back: not found in"), text)
+        self.assertNotIn("files moved back ·", text)
+
     def test_an_empty_row_explains_itself_instead_of_opening(self):
         from cs.cli.today import _pick
 
