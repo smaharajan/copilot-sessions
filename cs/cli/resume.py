@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 
-from .. import db, redact
+from .. import db, redact, ui
 from ._common import _drain_stdin, _pause, _resolve_ref
 
 
@@ -31,6 +31,14 @@ def _resume_target(ref: str) -> tuple[str, str, str] | None:
         else:
             print(f"error: session not found: {redact.one_line(redact.redact(session_id))}",
                   file=sys.stderr)
+        return None
+    # Copilot would start without the moved folder, and any new one it made
+    # would then block restore_files for good. Bringing the files back is
+    # unarchive's job, done on purpose, not a side effect of opening a row.
+    if session_id in ui.moved_map():
+        print(f"error: the files of {redact.one_line(redact.redact(session_id))} were "
+              "moved out of ~/.copilot; run 'cs unarchive <id>' to bring them back "
+              "before resuming", file=sys.stderr)
         return None
     # Resolved before the chdir, not after: execvp walks $PATH from the
     # working directory, so a relative or empty $PATH entry would let a

@@ -164,6 +164,13 @@ class ArchiveTest(_ArchiveBase):
         self.assertIn("Renamed old work", self._run("all", "--csv")[1])
         self.assertEqual(events.events_path("sess-old"),
                          target.resolve() / "sess-old" / "events.jsonl")
+        # Resuming now would let Copilot make a fresh folder that blocks the
+        # restore for good, so it is refused until the files are back.
+        with patch("shutil.which", return_value=None):  # never launch a real copilot
+            code, out = self._run_err("resume", "sess-old")
+        self.assertEqual(code, 1)
+        self.assertIn("cs unarchive", out)
+        self.assertFalse(folder.exists())
 
         code, out = self._run("unarchive", "sess-old")
         self.assertEqual(code, 0, out)
