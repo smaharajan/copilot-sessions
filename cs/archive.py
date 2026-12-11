@@ -98,25 +98,36 @@ def move_files(ids, target: Path, progress=None) -> tuple[list[tuple[str, int]],
     running = {sid for sid, _pid in db.running_sessions()}
     todo = [sid for sid in ids if db._session_file(sid, "") is not None
             and (state / sid).is_dir() and not (state / sid).is_symlink()]
-    moved, skipped = [], []
-    for done, sid in enumerate(todo, 1):
-        if progress:
-            progress(done, len(todo))
+    moved, skipped, ready = [], [], []
+    for sid in todo:
         dest = target / sid
         if sid in running:
             skipped.append((sid, "in use by a running Copilot CLI"))
-            continue
-        if dest.exists():
+        elif dest.exists():
             skipped.append((sid, f"{dest} already exists"))
-            continue
+        else:
+            ready.append(sid)
+    # Marked before moving, so an interruption or a failed write can never
+    # leave a moved folder cs does not know about. A mark whose folder is
+    # still live is harmless: state_dir prefers the live folder and
+    # restore_files forgets the mark.
+    if ready and not ui.mark_moved(dict.fromkeys(ready, str(target))):
+        return [], skipped + [(sid, "could not record the move in settings; nothing moved")
+                              for sid in ready]
+    failed = {}
+    for done, sid in enumerate(ready, 1):
+        if progress:
+            progress(done, len(ready))
         size = sum(n for _p, n in _inventory(state / sid))
         try:
-            _move(state / sid, dest)
+            _move(state / sid, target / sid)
         except OSError as exc:
             skipped.append((sid, str(exc)))
+            failed[sid] = None
             continue
-        ui.mark_moved({sid: str(target)})
         moved.append((sid, size))
+    if failed:
+        ui.mark_moved(failed)
     return moved, skipped
 
 
@@ -124,9 +135,12 @@ def restore_files(ids=None) -> tuple[list[str], list[tuple[str, str]]]:
     """Move folders that move_files moved back, all of them when ids is None."""
     marks = ui.moved_map()
     state = db._session_state()
-    restored, skipped = [], []
+    restored, skipped, forget = [], [], {}
     for sid in [s for s in (marks if ids is None else ids) if s in marks]:
         src, dest = Path(marks[sid]) / sid, state / sid
+        if dest.exists() and not src.exists():
+            forget[sid] = None  # never moved, or restored before the mark was cleared
+            continue
         if dest.exists():
             skipped.append((sid, "Copilot has a new folder for it; both are kept"))
             continue
@@ -138,8 +152,10 @@ def restore_files(ids=None) -> tuple[list[str], list[tuple[str, str]]]:
         except OSError as exc:
             skipped.append((sid, str(exc)))
             continue
-        ui.mark_moved({sid: None})
+        forget[sid] = None
         restored.append(sid)
+    if forget:
+        ui.mark_moved(forget)
     return restored, skipped
 
 

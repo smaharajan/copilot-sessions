@@ -192,6 +192,40 @@ class ArchiveTest(_ArchiveBase):
         self.assertEqual((state / "sess-b" / "files" / "big.bin").stat().st_size, 4000)
         self.assertEqual(sorted(p.name for p in target.iterdir()), ["sess-a"])
 
+    def test_a_move_is_recorded_before_it_happens_so_nothing_is_orphaned(self):
+        state = self.store.parent / "session-state"
+        for sid in ("sess-a", "sess-b"):
+            (state / sid).mkdir(parents=True)
+            (state / sid / "events.jsonl").write_text("{}\n")
+        target = (self.output.parent / "moved").resolve()
+
+        # Settings cannot be written: nothing moves.
+        with patch("cs.ui._save_settings", return_value=False):
+            moved, skipped = archive.move_files(["sess-a", "sess-b"], target)
+        self.assertEqual(moved, [])
+        self.assertIn("nothing moved", skipped[0][1])
+        self.assertTrue((state / "sess-a").is_dir())
+        self.assertEqual(ui.moved_map(), {})
+
+        # Interrupted right after the first folder moves: cs still finds it.
+        real_move = archive._move
+
+        def crash_after_move(src, dest):
+            real_move(src, dest)
+            raise KeyboardInterrupt
+
+        with patch("cs.archive._move", crash_after_move), self.assertRaises(KeyboardInterrupt):
+            archive.move_files(["sess-a", "sess-b"], target)
+        self.assertFalse((state / "sess-a").exists())
+        self.assertEqual(db.state_dir("sess-a"), target / "sess-a")
+        self.assertEqual(db.state_dir("sess-b"), state / "sess-b")
+
+        # Restore brings the moved one back and forgets the mark that never moved.
+        restored, skipped = archive.restore_files()
+        self.assertEqual((restored, skipped), (["sess-a"], []))
+        self.assertTrue((state / "sess-a" / "events.jsonl").exists())
+        self.assertEqual(ui.moved_map(), {})
+
     def test_moving_files_refuses_copilot_home_and_running_sessions(self):
         self._add("sess-old", "Old idle work", 400)
         folder = self.store.parent / "session-state" / "sess-old"
