@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import calendar
 import errno
+import hashlib
 import json
 import os
 import re
 import shutil
 import sqlite3
+import stat
 import tempfile
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
@@ -55,31 +57,64 @@ def cutoff(keep: str, today: date | None = None) -> str:
         raise ValueError("--older-than window is too large") from exc
 
 
-def _inventory(root: Path) -> list[tuple[str, int]]:
+def _inventory(root: Path, digest: bool = False) -> list[tuple[str, str, int, str]]:
+    """Every entry under root: path, kind, size and, with digest, what it holds."""
     found = []
-    for folder, _dirs, files in os.walk(root):
-        for name in files:
+    for folder, dirs, files in os.walk(root):
+        for name in dirs + files:
             path = os.path.join(folder, name)
-            found.append((os.path.relpath(path, root), os.lstat(path).st_size))
+            info = os.lstat(path)
+            rel = os.path.relpath(path, root)
+            if stat.S_ISLNK(info.st_mode):
+                found.append((rel, "link", info.st_size, os.readlink(path)))
+            elif stat.S_ISDIR(info.st_mode):
+                found.append((rel, "dir", 0, ""))
+            else:
+                found.append((rel, "file", info.st_size, _sha256(path) if digest else ""))
     return sorted(found)
 
 
-def _move(src: Path, dest: Path) -> None:
-    """Rename; across disks, copy, check every file, then remove the original."""
+def _sha256(path: str) -> str:
+    sha = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def _move(src: Path, dest: Path) -> str | None:
+    """Rename; across disks, copy, check every byte, then remove the original.
+
+    Once dest is in place the move counts: an original that will not fully
+    delete is already out of the way at .<id>.moved, and that is returned.
+    """
     try:
         os.rename(src, dest)
-        return
+        return None
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
     partial = dest.with_name(f".{dest.name}.partial")
+    trash = src.with_name(f".{src.name}.moved")
     shutil.rmtree(partial, ignore_errors=True)
     shutil.copytree(src, partial, symlinks=True)
-    if _inventory(src) != _inventory(partial):
+    if _inventory(src, digest=True) != _inventory(partial, digest=True):
         shutil.rmtree(partial, ignore_errors=True)
         raise OSError(f"the copy of {src.name} did not match; the original is untouched")
-    os.rename(partial, dest)
-    shutil.rmtree(src)
+    shutil.rmtree(trash, ignore_errors=True)
+    try:
+        os.rename(src, trash)
+    except OSError:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+    try:
+        os.rename(partial, dest)
+    except OSError:
+        os.rename(trash, src)
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
+    shutil.rmtree(trash, ignore_errors=True)
+    return f"moved, but part of the original is left in {trash}" if trash.exists() else None
 
 
 def move_files(ids, target: Path, progress=None) -> tuple[list[tuple[str, int]],
@@ -118,14 +153,16 @@ def move_files(ids, target: Path, progress=None) -> tuple[list[tuple[str, int]],
     for done, sid in enumerate(ready, 1):
         if progress:
             progress(done, len(ready))
-        size = sum(n for _p, n in _inventory(state / sid))
+        size = sum(n for _p, _k, n, _d in _inventory(state / sid))
         try:
-            _move(state / sid, target / sid)
+            left = _move(state / sid, target / sid)
         except OSError as exc:
             skipped.append((sid, str(exc)))
             failed[sid] = None
             continue
         moved.append((sid, size))
+        if left:
+            skipped.append((sid, left))
     if failed:
         ui.mark_moved(failed)
     return moved, skipped
@@ -148,12 +185,14 @@ def restore_files(ids=None) -> tuple[list[str], list[tuple[str, str]]]:
             skipped.append((sid, f"not found in {marks[sid]}"))
             continue
         try:
-            _move(src, dest)
+            left = _move(src, dest)
         except OSError as exc:
             skipped.append((sid, str(exc)))
             continue
         forget[sid] = None
         restored.append(sid)
+        if left:
+            skipped.append((sid, left))
     if forget:
         ui.mark_moved(forget)
     return restored, skipped

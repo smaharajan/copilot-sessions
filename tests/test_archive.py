@@ -170,7 +170,7 @@ class ArchiveTest(_ArchiveBase):
         rename, copytree = os.rename, shutil.copytree
 
         def other_disk(src, dest):
-            if Path(src).parent == state:
+            if Path(src).parent == state and Path(dest).parent != state:
                 raise OSError(errno.EXDEV, "cross-device link")
             return rename(src, dest)
 
@@ -191,6 +191,73 @@ class ArchiveTest(_ArchiveBase):
         self.assertIn("did not match", skipped[0][1])
         self.assertEqual((state / "sess-b" / "files" / "big.bin").stat().st_size, 4000)
         self.assertEqual(sorted(p.name for p in target.iterdir()), ["sess-a"])
+
+    def test_cross_disk_check_compares_bytes_and_empty_folders(self):
+        import errno
+        import shutil
+
+        state = self.store.parent / "session-state"
+        (state / "sess-c" / "empty").mkdir(parents=True)
+        (state / "sess-c" / "big.bin").write_bytes(b"x" * 4000)
+        rename, copytree = os.rename, shutil.copytree
+
+        def other_disk(src, dest):
+            if Path(src).parent == state and Path(dest).parent != state:
+                raise OSError(errno.EXDEV, "cross-device link")
+            return rename(src, dest)
+
+        def flip_a_byte(src, dest, *args, **kw):
+            copytree(src, dest, *args, **kw)
+            if Path(dest).name.endswith(".partial"):
+                (Path(dest) / "big.bin").write_bytes(b"y" + b"x" * 3999)
+
+        def drop_empty(src, dest, *args, **kw):
+            copytree(src, dest, *args, **kw)
+            if Path(dest).name.endswith(".partial"):
+                (Path(dest) / "empty").rmdir()
+
+        target = self.output.parent / "external"
+        for bad in (flip_a_byte, drop_empty):
+            with self.subTest(bad.__name__), patch("cs.archive.os.rename", other_disk), \
+                    patch("cs.archive.shutil.copytree", bad):
+                moved, skipped = archive.move_files(["sess-c"], target)
+            self.assertEqual(moved, [])
+            self.assertIn("did not match", skipped[0][1])
+            self.assertEqual((state / "sess-c" / "big.bin").read_bytes(), b"x" * 4000)
+            self.assertEqual(list(target.iterdir()), [])
+
+    def test_cross_disk_move_counts_even_if_the_original_will_not_fully_delete(self):
+        import errno
+        import shutil
+
+        state = self.store.parent / "session-state"
+        (state / "sess-d").mkdir(parents=True)
+        (state / "sess-d" / "a.bin").write_bytes(b"a" * 100)
+        (state / "sess-d" / "b.bin").write_bytes(b"b" * 100)
+        rename, rmtree = os.rename, shutil.rmtree
+
+        def other_disk(src, dest):
+            if Path(src).parent == state and Path(dest).parent != state:
+                raise OSError(errno.EXDEV, "cross-device link")
+            return rename(src, dest)
+
+        def stuck(path, *args, **kw):
+            if Path(path).name == ".sess-d.moved" and Path(path).exists():
+                (Path(path) / "a.bin").unlink()  # b.bin will not go
+                return None
+            return rmtree(path, *args, **kw)
+
+        target = self.output.parent / "external"
+        with patch("cs.archive.os.rename", other_disk), \
+                patch("cs.archive.shutil.rmtree", stuck):
+            moved, skipped = archive.move_files(["sess-d"], target)
+        self.assertEqual(moved, [("sess-d", 200)])
+        self.assertIn(".sess-d.moved", skipped[0][1])
+        # The half-deleted original is out of the live path, so cs reads the copy.
+        self.assertFalse((state / "sess-d").exists())
+        self.assertEqual(ui.moved_map(), {"sess-d": str(target.resolve())})
+        self.assertEqual(db.state_dir("sess-d"), target.resolve() / "sess-d")
+        self.assertEqual((target / "sess-d" / "b.bin").read_bytes(), b"b" * 100)
 
     def test_a_move_is_recorded_before_it_happens_so_nothing_is_orphaned(self):
         state = self.store.parent / "session-state"

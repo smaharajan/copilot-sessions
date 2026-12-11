@@ -761,9 +761,12 @@ archived session's `session-state/<id>` folder whole to a folder you pick
 outside `~/.copilot`, such as an external disk:
 
 - **Nothing is deleted.** On the same disk the folder is renamed. Across
-  disks it is copied to `DIR/.<id>.partial`, every file's size is checked
-  against the original, and only then is the original removed; a copy that
-  does not match is discarded and the original stays.
+  disks it is copied to `DIR/.<id>.partial` and checked against the
+  original: every file's bytes (SHA-256), every folder, including empty ones,
+  and every link target. Only then is the original moved aside and removed.
+  A copy that does not match is discarded, and the original stays. If part
+  of the original cannot be removed, the move still counts. The remains
+  stay in `.<id>.moved` next to the original, and `cs` tells you where.
 - **`cs` still reads them.** Names, events and transcripts follow the
   folder to its new place, which `cs` records in `settings.json`.
 - **Restoring moves it back.** `cs unarchive`, Restore all and `a` on an
