@@ -127,6 +127,18 @@ class ArchiveTest(_ArchiveBase):
             with self.assertRaises(ValueError):
                 archive.cutoff(bad, date(2024, 3, 1))
 
+    def test_moved_log_only_session_stays_in_all_and_archived(self):
+        state = self.store.parent / "session-state"
+        _write_events(self.store.parent, "sess-log", [
+            {"type": "user.message", "data": {"content": "log only"}}])
+        target = self.output.parent / "moved"
+        self._run("archive", "sess-log")
+        code, out = self._run("archived", "--move-files", str(target))
+        self.assertEqual(code, 0, out)
+        self.assertFalse((state / "sess-log").exists())
+        self.assertIn("sess-log", self._run("all", "--csv")[1])
+        self.assertIn("Archived · 1 session", self._run("archived")[1])
+
     def test_moving_files_frees_copilot_home_and_restore_brings_them_back(self):
         self._add("sess-old", "Old idle work", 400)
         state = self.store.parent / "session-state"

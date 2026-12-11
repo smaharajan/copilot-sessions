@@ -563,17 +563,23 @@ _UNINDEXED: dict[Path, tuple[tuple, int, int]] = {}
 def _log_ids(days: int, prefix: str = "") -> list[str]:
     """Session folders whose log moved in the last `days` (all when <= 0)."""
     cutoff = time.time() - days * 86400 if days > 0 else 0
+    from . import ui
+
     try:
-        entries = list(os.scandir(_session_state()))
+        entries = [(e.name, e.path) for e in os.scandir(_session_state())]
     except OSError:
-        return []
+        entries = []
+    live = {name for name, _ in entries}
+    # Moved folders are gone from the live dir but still belong in All/Archived.
+    entries += [(sid, os.path.join(base, sid)) for sid, base in ui.moved_map().items()
+                if sid not in live]
     found = []
-    for entry in entries:
-        if prefix and not entry.name.lower().startswith(prefix):
+    for name, path in entries:
+        if prefix and not name.lower().startswith(prefix):
             continue
         try:
-            if os.stat(os.path.join(entry.path, "events.jsonl")).st_mtime >= cutoff:
-                found.append(entry.name)
+            if os.stat(os.path.join(path, "events.jsonl")).st_mtime >= cutoff:
+                found.append(name)
         except OSError:
             continue
     return found
